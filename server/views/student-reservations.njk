@@ -1,0 +1,30 @@
+{% extends "layout.njk" %}
+{% block content %}
+<header class="dashboard-head">
+  <p class="eyebrow">Student / faculty</p>
+  <h1>My reservations</h1>
+  <p class="muted">Prices are fixed when your reservation is confirmed. Payment is at the outlet counter.</p>
+</header>
+{% if reservations.length %}
+  <div class="reservation-list">
+    {% for reservation in reservations %}
+      <article class="workflow-panel reservation-row">
+        <div>
+          <span class="status-badge">{{ reservation.status }}</span>
+          <h2>{{ reservation.item_name }}</h2>
+          <p class="muted">{{ reservation.outlet_name }} · {{ reservation.quantity }} portions · {{ reservation.unitPriceText }} each</p>
+          <p class="section-note">Collect by {{ reservation.pickupDeadlineText }}</p>
+        </div>
+        {% if reservation.status == "confirmed" %}
+          <form method="post" action="/reservations/{{ reservation.id }}/cancel">
+            <input type="hidden" name="_csrf" value="{{ csrfToken }}">
+            <button class="button button-secondary" type="submit">Cancel reservation</button>
+          </form>
+        {% endif %}
+      </article>
+    {% endfor %}
+  </div>
+{% else %}
+  <section class="empty-state"><h2>No reservations yet</h2><p>Browse today's menu to reserve available portions.</p><a class="button button-primary" href="/menu">Browse surplus menu</a></section>
+{% endif %}
+{% endblock %}

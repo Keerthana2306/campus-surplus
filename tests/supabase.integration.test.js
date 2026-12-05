@@ -6,6 +6,9 @@ import { execFileSync } from "node:child_process";
 import { createClient } from "@supabase/supabase-js";
 import request from "supertest";
 
+process.env.NODE_ENV = "test";
+process.env.PUBLIC_ORIGIN = "http://localhost:3000";
+
 const projectUrl = process.env.TEST_SUPABASE_URL;
 const testDbUrl = process.env.TEST_DATABASE_URL;
 const testSecret = process.env.TEST_SUPABASE_SECRET_KEY;
@@ -70,7 +73,7 @@ test("health check reports the test database and current migration", integration
   assert.equal(response.status, 200);
   assert.equal(response.body.status, "ok");
   assert.equal(response.body.database, "ok");
-  assert.equal(response.body.migrationVersion, "009");
+  assert.equal(response.body.migrationVersion, "010");
 });
 
 test("auth domain trigger rejects unprovisioned domains and permits provisioned staff", integration, async () => {
@@ -137,8 +140,10 @@ test("throttle locks after five failed events", integration, async () => {
 
 test("publishable key cannot read public tables", integration, async () => {
   const client = createClient(projectUrl, process.env.SUPABASE_PUBLISHABLE_KEY, { auth: { persistSession: false } });
-  const { data, error } = await client.from("outlets").select("id").limit(1);
-  assert.ok(error || data.length === 0);
+  for (const table of ["outlets", "menu_items", "food_listings", "reservations"]) {
+    const { data, error } = await client.from(table).select("id").limit(1);
+    assert.ok(error || data.length === 0, `publishable key should not read ${table}`);
+  }
 });
 
 test("wrong role, outlet, and centre assignments are denied", integration, async () => {
@@ -267,5 +272,308 @@ test("first-admin bootstrap provisions before Auth and closes setup", integratio
       "DELETE FROM public.auth_provisioning WHERE email = $1 AND purpose = 'first_admin'",
       [email]
     );
+  }
+});
+
+test("one outlet completes admin setup, posting, reservation, release, and pickup", integration, async () => {
+  const adminClient = createClient(projectUrl, testSecret, { auth: { persistSession: false } });
+  const { pool } = await import("../server/lib/db.js");
+  const { app } = await import("../server/app.js");
+  const suffix = randomUUID();
+  const password = `Temp-${randomUUID()}-Long!`;
+  const users = [];
+  let outletId;
+  let itemId;
+  let listingId;
+  let previousSchedule;
+  let coordinatorUserId;
+  let studentUserId;
+  let mainPickupCode;
+  const adminEmail = `workflow-admin-${suffix}@example.invalid`;
+  const coordinatorEmail = `workflow-coordinator-${suffix}@example.invalid`;
+  const studentEmail = `workflow-student-${suffix}@bmsit.in`;
+  const pickupThrottleKey = () => `pickup:${coordinatorUserId}:${outletId}`;
+
+  async function signedInAgent(role, email) {
+    const agent = request.agent(app);
+    const page = await agent.get(`/signin/${role}`);
+    assert.equal(page.status, 200);
+    const csrfCookie = page.headers["set-cookie"].find((cookie) => cookie.startsWith("csrf="));
+    assert.ok(csrfCookie);
+    const csrf = decodeURIComponent(csrfCookie.slice(5).split(";")[0]);
+    const response = await agent
+      .post(`/signin/${role}`)
+      .set("Origin", process.env.PUBLIC_ORIGIN)
+      .send({ email, password, _csrf: csrf });
+    assert.equal(response.status, 302);
+    return { agent, csrf };
+  }
+
+  try {
+    const outlet = await pool.query(
+      `SELECT o.id, s.posting_start, s.reservation_cutoff, s.latest_pickup, s.closing_time
+       FROM public.outlets o JOIN public.outlet_settings s ON s.outlet_id = o.id
+       WHERE o.name = 'Food Court'`
+    );
+    assert.equal(outlet.rows.length, 1);
+    outletId = outlet.rows[0].id;
+    previousSchedule = outlet.rows[0];
+
+    const adminAccount = await createProvisionedUser(
+      adminClient,
+      adminEmail,
+      password
+    );
+    users.push(adminAccount);
+    await pool.query(
+      `INSERT INTO public.profiles (id, email, display_name, role, status)
+       VALUES ($1, $2, 'Workflow Admin', 'admin', 'active')`,
+      [adminAccount.user.id, adminAccount.email]
+    );
+    await pool.query(
+      "DELETE FROM public.auth_provisioning WHERE email = $1 AND provisioning_nonce = $2",
+      [adminAccount.email, adminAccount.nonce]
+    );
+
+    const coordinator = await createProvisionedUser(adminClient, coordinatorEmail, password);
+    users.push(coordinator);
+    coordinatorUserId = coordinator.user.id;
+    await pool.query(
+      `INSERT INTO public.profiles (id, email, display_name, role, status)
+       VALUES ($1, $2, 'Workflow Coordinator', 'coordinator', 'active')`,
+      [coordinator.user.id, coordinator.email]
+    );
+    await pool.query(
+      "DELETE FROM public.auth_provisioning WHERE email = $1 AND provisioning_nonce = $2",
+      [coordinator.email, coordinator.nonce]
+    );
+
+    const student = await adminClient.auth.admin.createUser({
+      email: studentEmail,
+      password,
+      email_confirm: true
+    });
+    assert.ifError(student.error);
+    studentUserId = student.data.user.id;
+    users.push({ user: student.data.user, email: studentEmail, nonce: null });
+    await pool.query(
+      `INSERT INTO public.profiles (id, email, display_name, role, status)
+       VALUES ($1, $2, 'Workflow Student', 'student_faculty', 'active')`,
+      [studentUserId, studentEmail]
+    );
+
+    const adminSession = await signedInAgent("admin", adminEmail);
+    const adminPage = await adminSession.agent.get("/admin/outlets");
+    assert.equal(adminPage.status, 200);
+    assert.match(adminPage.text, /Food Court/);
+    const scheduleResponse = await adminSession.agent
+      .post(`/admin/outlets/${outletId}/schedule`)
+      .set("Origin", process.env.PUBLIC_ORIGIN)
+      .send({
+        _csrf: adminSession.csrf,
+        postingStart: "00:00",
+        reservationCutoff: "23:58",
+        latestPickup: "23:59",
+        closingTime: "23:59"
+      });
+    assert.equal(scheduleResponse.status, 302);
+
+    const itemName = `Campus meal ${suffix.slice(0, 8)}`;
+    const menuResponse = await adminSession.agent
+      .post(`/admin/outlets/${outletId}/menu`)
+      .set("Origin", process.env.PUBLIC_ORIGIN)
+      .send({ _csrf: adminSession.csrf, name: itemName, normalPrice: "4.50", foodUseByTime: "23:59" });
+    assert.equal(menuResponse.status, 302);
+    const menuItem = await pool.query(
+      "SELECT id, normal_price_paise FROM public.menu_items WHERE outlet_id = $1 AND name = $2",
+      [outletId, itemName]
+    );
+    itemId = menuItem.rows[0].id;
+    assert.equal(menuItem.rows[0].normal_price_paise, 450);
+
+    const assignResponse = await adminSession.agent
+      .post(`/admin/outlets/${outletId}/coordinators`)
+      .set("Origin", process.env.PUBLIC_ORIGIN)
+      .send({ _csrf: adminSession.csrf, coordinatorIds: coordinatorUserId });
+    assert.equal(assignResponse.status, 302);
+
+    const coordinatorSession = await signedInAgent("coordinator", coordinatorEmail);
+    const coordinatorPage = await coordinatorSession.agent.get("/coordinator/outlets");
+    assert.equal(coordinatorPage.status, 200);
+    const postingFormStart = coordinatorPage.text.indexOf(`action="/coordinator/outlets/${outletId}/listings"`);
+    const formOpen = coordinatorPage.text.lastIndexOf("<form", postingFormStart);
+    const formClose = coordinatorPage.text.indexOf("</form>", postingFormStart) + "</form>".length;
+    const postingForm = coordinatorPage.text.slice(formOpen, formClose);
+    assert.equal((postingForm.match(/<label/g) || []).length, 3);
+    assert.match(postingForm, /name="itemId"/);
+    assert.match(postingForm, /name="initialQuantity"/);
+    assert.match(postingForm, /name="collectBy"/);
+    assert.match(postingForm, /23:59/);
+
+    const postResponse = await coordinatorSession.agent
+      .post(`/coordinator/outlets/${outletId}/listings`)
+      .set("Origin", process.env.PUBLIC_ORIGIN)
+      .send({ _csrf: coordinatorSession.csrf, itemId, initialQuantity: "5", collectBy: "23:59" });
+    assert.equal(postResponse.status, 302);
+    const listing = await pool.query(
+      `SELECT id, initial_quantity, available_quantity, reservation_cutoff_at
+       FROM public.food_listings WHERE outlet_id = $1 AND menu_item_id = $2`,
+      [outletId, itemId]
+    );
+    listingId = listing.rows[0].id;
+    assert.equal(listing.rows[0].initial_quantity, 5);
+    assert.equal(listing.rows[0].available_quantity, 5);
+
+    const markdownResponse = await coordinatorSession.agent
+      .post(`/coordinator/outlets/${outletId}/listings/${listingId}/markdown`)
+      .set("Origin", process.env.PUBLIC_ORIGIN)
+      .send({ _csrf: coordinatorSession.csrf, markdownPrice: "2.00" });
+    assert.equal(markdownResponse.status, 302);
+
+    const studentSession = await signedInAgent("student", studentEmail);
+    const menuPage = await studentSession.agent.get("/menu");
+    assert.equal(menuPage.status, 200);
+    assert.match(menuPage.text, new RegExp(`${itemName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+    assert.match(menuPage.text, /5 of 5 available/);
+    assert.match(menuPage.text, /₹2\.00/);
+    const reservationResponse = await studentSession.agent
+      .post("/reservations")
+      .set("Origin", process.env.PUBLIC_ORIGIN)
+      .send({ _csrf: studentSession.csrf, listingId, quantity: "2" });
+    assert.equal(reservationResponse.status, 200);
+    assert.match(reservationResponse.text, /₹2\.00/);
+    assert.match(reservationResponse.text, /₹4\.00/);
+    mainPickupCode = reservationResponse.text.match(/class="pickup-code"[^>]*>([A-F0-9]{16})<\/p>/)?.[1];
+    assert.ok(mainPickupCode);
+
+    const mainReservation = await pool.query(
+      `SELECT id, quantity, unit_price_paise
+       FROM public.reservations
+       WHERE listing_id = $1 AND student_profile_id = $2 AND status = 'confirmed'
+       ORDER BY created_at LIMIT 1`,
+      [listingId, studentUserId]
+    );
+    assert.equal(mainReservation.rows[0].quantity, 2);
+    assert.equal(mainReservation.rows[0].unit_price_paise, 200);
+
+    const markdownAgain = await coordinatorSession.agent
+      .post(`/coordinator/outlets/${outletId}/listings/${listingId}/markdown`)
+      .set("Origin", process.env.PUBLIC_ORIGIN)
+      .send({ _csrf: coordinatorSession.csrf, markdownPrice: "1.50" });
+    assert.equal(markdownAgain.status, 302);
+    const preservedPrice = await pool.query(
+      "SELECT unit_price_paise FROM public.reservations WHERE id = $1",
+      [mainReservation.rows[0].id]
+    );
+    assert.equal(preservedPrice.rows[0].unit_price_paise, 200);
+
+    const secondReservationResponse = await studentSession.agent
+      .post("/reservations")
+      .set("Origin", process.env.PUBLIC_ORIGIN)
+      .send({ _csrf: studentSession.csrf, listingId, quantity: "1" });
+    assert.equal(secondReservationResponse.status, 200);
+    const secondReservation = await pool.query(
+      `SELECT id FROM public.reservations
+       WHERE listing_id = $1 AND student_profile_id = $2 AND status = 'confirmed'
+       ORDER BY created_at DESC LIMIT 1`,
+      [listingId, studentUserId]
+    );
+    assert.notEqual(secondReservation.rows[0].id, mainReservation.rows[0].id);
+    const cancelResponse = await studentSession.agent
+      .post(`/reservations/${secondReservation.rows[0].id}/cancel`)
+      .set("Origin", process.env.PUBLIC_ORIGIN)
+      .send({ _csrf: studentSession.csrf });
+    assert.equal(cancelResponse.status, 302);
+
+    const expiringResponse = await studentSession.agent
+      .post("/reservations")
+      .set("Origin", process.env.PUBLIC_ORIGIN)
+      .send({ _csrf: studentSession.csrf, listingId, quantity: "1" });
+    assert.equal(expiringResponse.status, 200);
+    const expiringReservation = await pool.query(
+      `SELECT id FROM public.reservations
+       WHERE listing_id = $1 AND student_profile_id = $2 AND status = 'confirmed'
+       ORDER BY created_at DESC LIMIT 1`,
+      [listingId, studentUserId]
+    );
+    await pool.query(
+      "UPDATE public.reservations SET pickup_deadline = now() - interval '1 minute' WHERE id = $1",
+      [expiringReservation.rows[0].id]
+    );
+    await studentSession.agent.get("/menu");
+    const expiredStatus = await pool.query(
+      "SELECT status FROM public.reservations WHERE id = $1",
+      [expiringReservation.rows[0].id]
+    );
+    assert.equal(expiredStatus.rows[0].status, "expired");
+
+    const collected = await coordinatorSession.agent
+      .post(`/coordinator/outlets/${outletId}/pickups/verify`)
+      .set("Origin", process.env.PUBLIC_ORIGIN)
+      .send({ _csrf: coordinatorSession.csrf, pickupCode: mainPickupCode });
+    assert.equal(collected.status, 200);
+    assert.match(collected.text, /Pickup verified/);
+    const collectedAgain = await coordinatorSession.agent
+      .post(`/coordinator/outlets/${outletId}/pickups/verify`)
+      .set("Origin", process.env.PUBLIC_ORIGIN)
+      .send({ _csrf: coordinatorSession.csrf, pickupCode: mainPickupCode });
+    assert.equal(collectedAgain.status, 400);
+    const collectedStatus = await pool.query(
+      `SELECT status, pickup_verified_at IS NOT NULL AS verified
+       FROM public.reservations WHERE id = $1`,
+      [mainReservation.rows[0].id]
+    );
+    assert.equal(collectedStatus.rows[0].status, "collected");
+    assert.equal(collectedStatus.rows[0].verified, true);
+
+    await pool.query("UPDATE public.food_listings SET reservation_cutoff_at = now() - interval '1 minute' WHERE id = $1", [listingId]);
+    const afterCutoff = await studentSession.agent
+      .post("/reservations")
+      .set("Origin", process.env.PUBLIC_ORIGIN)
+      .send({ _csrf: studentSession.csrf, listingId, quantity: "1" });
+    assert.equal(afterCutoff.status, 409);
+
+    const finalStock = await pool.query(
+      "SELECT initial_quantity, available_quantity FROM public.food_listings WHERE id = $1",
+      [listingId]
+    );
+    assert.equal(finalStock.rows[0].initial_quantity, 5);
+    assert.equal(finalStock.rows[0].available_quantity, 3);
+  } finally {
+    if (listingId) {
+      await pool.query("DELETE FROM public.reservations WHERE listing_id = $1", [listingId]);
+      await pool.query("DELETE FROM public.food_listings WHERE id = $1", [listingId]);
+    }
+    if (itemId) await pool.query("DELETE FROM public.menu_items WHERE id = $1", [itemId]);
+    if (outletId && previousSchedule) {
+      await pool.query(
+        `UPDATE public.outlet_settings
+         SET posting_start = $2::time, reservation_cutoff = $3::time,
+             latest_pickup = $4::time, closing_time = $5::time
+         WHERE outlet_id = $1`,
+        [
+          outletId,
+          previousSchedule.posting_start,
+          previousSchedule.reservation_cutoff,
+          previousSchedule.latest_pickup,
+          previousSchedule.closing_time
+        ]
+      );
+    }
+    if (coordinatorUserId && outletId) {
+      await pool.query(
+        "DELETE FROM public.auth_throttle WHERE throttle_key = $1",
+        [pickupThrottleKey()]
+      );
+    }
+    for (const user of users) {
+      await adminClient.auth.admin.deleteUser(user.user.id);
+      if (user.nonce) {
+        await pool.query(
+          "DELETE FROM public.auth_provisioning WHERE email = $1 AND provisioning_nonce = $2",
+          [user.email, user.nonce]
+        );
+      }
+    }
   }
 });

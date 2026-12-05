@@ -10,7 +10,24 @@ import { pool } from "./lib/db.js";
 import { supabaseAdmin } from "./lib/supabase.js";
 import { createStaffAccount, createFirstAdmin, registerStudent, signIn, confirmStudentSignup, confirmPasswordReset, updatePassword } from "./lib/auth.js";
 import { ACCESS_COOKIE, REFRESH_COOKIE, clearSessionCookies, setSessionCookies } from "./lib/session.js";
-import { attachUser, requireAuth, requireRole, securityMiddleware } from "./middleware/security.js";
+import { attachUser, requireAuth, requireRole, requireOutletAccess, securityMiddleware } from "./middleware/security.js";
+import {
+  WorkflowError,
+  assignOutletCoordinators,
+  cancelReservation,
+  getCoordinatorOutlets,
+  getCoordinatorPickups,
+  getOutletAdminData,
+  getStudentMenu,
+  getStudentReservations,
+  postFoodListing,
+  reserveFood,
+  saveMenuItem,
+  setListingMarkdown,
+  updateOutletSchedule,
+  verifyPickup
+} from "./lib/outlet-workflow.js";
+import { formatLocalDateTime, formatMoney, formatTime, parseRupees } from "./lib/presentation.js";
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const publicDirectory = path.join(directory, "..", "public");
@@ -138,16 +155,300 @@ app.post("/logout", async (req, res, next) => {
 
 app.get("/dashboard", requireAuth, (req, res) => {
   const routes = {
-    student_faculty: { label: "Student / faculty", items: [{ id: "surplus", label: "Browse surplus" }, { id: "reservations", label: "My reservations" }] },
-    coordinator: { label: "Coordinator", items: [{ id: "listings", label: "Manage listings" }, { id: "pickup", label: "Pickup activity" }] },
-    admin: { label: "Administrator", items: [{ id: "people", label: "People & access" }, { id: "outlets", label: "Outlets" }, { id: "centres", label: "Centres" }] },
-    centre: { label: "Centre partner", items: [{ id: "donations", label: "Incoming donations" }, { id: "history", label: "Collection history" }] }
+    student_faculty: { label: "Student / faculty", items: [{ id: "surplus", label: "Browse surplus", href: "/menu" }, { id: "reservations", label: "My reservations", href: "/reservations" }] },
+    coordinator: { label: "Coordinator", items: [{ id: "listings", label: "Manage listings", href: "/coordinator/outlets" }, { id: "pickup", label: "Verify pickups", href: "/coordinator/pickups" }] },
+    admin: { label: "Administrator", items: [{ id: "people", label: "People & access", href: "/admin/users/new" }, { id: "outlets", label: "Outlets", href: "/admin/outlets" }, { id: "centres", label: "Centres", href: "/admin/centres" }] },
+    centre: { label: "Centre partner", items: [{ id: "donations", label: "Incoming donations", href: "/centre/donations" }, { id: "history", label: "Collection history", href: "/centre/donations" }] }
   };
   const dashboard = routes[req.profile.role];
   if (!dashboard) return res.status(403).render("errors/403.njk");
   res.render("dashboard.njk", { title: dashboard.label, dashboard });
 });
 app.get("/dashboard/admin", requireRole("admin"), (_req, res) => res.redirect("/dashboard"));
+
+app.get("/admin/outlets", requireRole("admin"), async (_req, res, next) => {
+  try {
+    const data = await getOutletAdminData();
+    res.render("admin-outlets.njk", {
+      title: "Outlet setup",
+      ...data,
+      outlets: data.outlets.map((outlet) => ({
+        ...outlet,
+        postingStartText: formatTime(outlet.posting_start),
+        reservationCutoffText: formatTime(outlet.reservation_cutoff),
+        latestPickupText: formatTime(outlet.latest_pickup),
+        closingTimeText: formatTime(outlet.closing_time),
+        menuItems: outlet.menuItems.map((item) => ({
+          ...item,
+          normalPriceText: formatMoney(item.normal_price_paise),
+          normalPriceInput: (item.normal_price_paise / 100).toFixed(2),
+          foodUseByText: formatTime(item.food_use_by_time)
+        }))
+      }))
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post("/admin/outlets/:outletId/schedule", requireRole("admin"), async (req, res, next) => {
+  const input = z.object({
+    postingStart: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
+    reservationCutoff: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
+    latestPickup: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
+    closingTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/)
+  }).safeParse(req.body);
+  if (
+    !input.success ||
+    !(input.data.postingStart < input.data.reservationCutoff
+      && input.data.reservationCutoff < input.data.latestPickup
+      && input.data.latestPickup <= input.data.closingTime)
+  ) {
+    return res.status(400).render("auth-result.njk", {
+      title: "Check outlet times",
+      message: "Enter 24-hour IST times in order: posting start, reservation cutoff, latest pickup, and closing."
+    });
+  }
+  try {
+    await updateOutletSchedule(req.params.outletId, input.data);
+    res.redirect("/admin/outlets");
+  } catch (error) {
+    if (error instanceof WorkflowError) {
+      return res.status(error.status).render("auth-result.njk", { title: "Could not update schedule", message: error.message });
+    }
+    next(error);
+  }
+});
+
+app.post("/admin/outlets/:outletId/menu", requireRole("admin"), async (req, res, next) => {
+  const pricePaise = parseRupees(String(req.body.normalPrice || ""));
+  const input = z.object({
+    id: z.union([z.string().uuid(), z.literal("")]).optional(),
+    name: z.string().trim().min(1).max(100),
+    foodUseByTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
+    active: z.enum(["on"]).optional()
+  }).safeParse(req.body);
+  if (!input.success || pricePaise === null) {
+    return res.status(400).render("auth-result.njk", { title: "Check menu item", message: "Enter an item name, a valid price, and a verified food use-by time." });
+  }
+  try {
+    await saveMenuItem(req.params.outletId, {
+      id: input.data.id || null,
+      name: input.data.name,
+      normalPricePaise: pricePaise,
+      foodUseByTime: input.data.foodUseByTime,
+      active: input.data.active === "on"
+    });
+    res.redirect("/admin/outlets");
+  } catch (error) {
+    if (error instanceof WorkflowError) {
+      return res.status(error.status).render("auth-result.njk", { title: "Could not save menu item", message: error.message });
+    }
+    next(error);
+  }
+});
+
+app.post("/admin/outlets/:outletId/coordinators", requireRole("admin"), async (req, res, next) => {
+  const rawIds = req.body.coordinatorIds === undefined ? [] :
+    Array.isArray(req.body.coordinatorIds) ? req.body.coordinatorIds : [req.body.coordinatorIds];
+  const parsedIds = z.array(z.string().uuid()).safeParse(rawIds);
+  if (!parsedIds.success) return res.status(400).render("auth-result.njk", { title: "Check assignments", message: "Choose valid coordinator accounts." });
+  try {
+    await assignOutletCoordinators(req.params.outletId, [...new Set(parsedIds.data)]);
+    res.redirect("/admin/outlets");
+  } catch (error) {
+    if (error instanceof WorkflowError) {
+      return res.status(error.status).render("auth-result.njk", { title: "Could not update assignments", message: error.message });
+    }
+    next(error);
+  }
+});
+
+app.get("/coordinator/outlets", requireRole("coordinator"), async (req, res, next) => {
+  try {
+    const outlets = await getCoordinatorOutlets(req.profile.id);
+    res.render("coordinator-outlets.njk", {
+      title: "Today's outlet listings",
+      outlets: outlets.map((outlet) => ({
+        ...outlet,
+        canPost: !outlet.closed
+          && new Date(outlet.instant) >= new Date(outlet.posting_start_at)
+          && new Date(outlet.instant) < new Date(outlet.reservation_cutoff_at),
+        postingStartText: formatTime(outlet.posting_start),
+        reservationCutoffText: formatTime(outlet.reservation_cutoff),
+        latestPickupText: formatTime(outlet.latest_pickup),
+        menus: outlet.menuItems.map((item) => ({
+          ...item,
+          normalPriceText: formatMoney(item.normal_price_paise),
+          foodUseByText: formatTime(item.food_use_by_time)
+        })),
+        listings: outlet.listings.map((listing) => ({
+          ...listing,
+          currentPriceText: formatMoney(listing.markdown_price_paise ?? listing.normal_price_paise),
+          markdownPriceInput: listing.markdown_price_paise == null
+            ? ""
+            : (listing.markdown_price_paise / 100).toFixed(2),
+          canMarkdown: listing.available_quantity > 0
+            && new Date(outlet.instant) < new Date(listing.reservation_cutoff_at),
+          collectByText: formatLocalDateTime(listing.collect_by),
+          foodUseByText: formatLocalDateTime(listing.food_use_by_at)
+        }))
+      }))
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post("/coordinator/outlets/:outletId/listings", requireRole("coordinator"), requireOutletAccess("outletId"), async (req, res, next) => {
+  const input = z.object({
+    itemId: z.string().uuid(),
+    initialQuantity: z.coerce.number().int().positive().safe(),
+    collectBy: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/)
+  }).safeParse(req.body);
+  if (!input.success) return res.status(400).render("auth-result.njk", { title: "Check listing", message: "Choose a menu item, enter a whole quantity, and set a valid collect-by time." });
+  try {
+    await postFoodListing({
+      profileId: req.profile.id,
+      outletId: req.params.outletId,
+      itemId: input.data.itemId,
+      quantity: input.data.initialQuantity,
+      collectBy: input.data.collectBy
+    });
+    res.redirect("/coordinator/outlets");
+  } catch (error) {
+    if (error instanceof WorkflowError) {
+      return res.status(error.status).render("auth-result.njk", { title: "Could not post listing", message: error.message });
+    }
+    next(error);
+  }
+});
+
+app.post("/coordinator/outlets/:outletId/listings/:listingId/markdown", requireRole("coordinator"), requireOutletAccess("outletId"), async (req, res, next) => {
+  const pricePaise = parseRupees(String(req.body.markdownPrice || ""));
+  if (pricePaise === null) return res.status(400).render("auth-result.njk", { title: "Check markdown", message: "Enter a valid price in rupees." });
+  try {
+    await setListingMarkdown({
+      profileId: req.profile.id,
+      outletId: req.params.outletId,
+      listingId: req.params.listingId,
+      pricePaise
+    });
+    res.redirect("/coordinator/outlets");
+  } catch (error) {
+    if (error instanceof WorkflowError) {
+      return res.status(error.status).render("auth-result.njk", { title: "Could not update markdown", message: error.message });
+    }
+    next(error);
+  }
+});
+
+app.get("/menu", requireRole("student_faculty"), async (_req, res, next) => {
+  try {
+    const listings = await getStudentMenu();
+    res.render("student-menu.njk", {
+      title: "Today's surplus menu",
+      listings: listings.map((listing) => ({
+        ...listing,
+        originalPriceText: formatMoney(listing.normal_price_paise),
+        currentPriceText: formatMoney(listing.current_price_paise),
+        collectByText: formatLocalDateTime(listing.collect_by)
+      }))
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post("/reservations", requireRole("student_faculty"), async (req, res, next) => {
+  const input = z.object({
+    listingId: z.string().uuid(),
+    quantity: z.coerce.number().int().positive().safe()
+  }).safeParse(req.body);
+  if (!input.success) return res.status(400).render("auth-result.njk", { title: "Check reservation", message: "Choose a listing and a whole number of portions." });
+  try {
+    const receipt = await reserveFood({
+      profileId: req.profile.id,
+      listingId: input.data.listingId,
+      quantity: input.data.quantity
+    });
+    res.render("reservation-receipt.njk", {
+      title: "Pickup receipt",
+      receipt: {
+        ...receipt,
+        unitPriceText: formatMoney(receipt.unitPricePaise),
+        totalPriceText: formatMoney(receipt.totalPricePaise),
+        pickupDeadlineText: formatLocalDateTime(receipt.pickupDeadline)
+      }
+    });
+  } catch (error) {
+    if (error instanceof WorkflowError) {
+      return res.status(error.status).render("auth-result.njk", { title: "Could not reserve portions", message: error.message });
+    }
+    next(error);
+  }
+});
+
+app.get("/reservations", requireRole("student_faculty"), async (req, res, next) => {
+  try {
+    const reservations = await getStudentReservations(req.profile.id);
+    res.render("student-reservations.njk", {
+      title: "My reservations",
+      reservations: reservations.map((reservation) => ({
+        ...reservation,
+        unitPriceText: formatMoney(reservation.unit_price_paise),
+        pickupDeadlineText: formatLocalDateTime(reservation.pickup_deadline)
+      }))
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post("/reservations/:reservationId/cancel", requireRole("student_faculty"), async (req, res, next) => {
+  try {
+    await cancelReservation({ profileId: req.profile.id, reservationId: req.params.reservationId });
+    res.redirect("/reservations");
+  } catch (error) {
+    if (error instanceof WorkflowError) {
+      return res.status(error.status).render("auth-result.njk", { title: "Could not cancel reservation", message: error.message });
+    }
+    next(error);
+  }
+});
+
+app.get("/coordinator/pickups", requireRole("coordinator"), async (req, res, next) => {
+  try {
+    const reservations = await getCoordinatorPickups(req.profile.id);
+    res.render("coordinator-pickups.njk", {
+      title: "Verify pickups",
+      reservations: reservations.map((reservation) => ({
+        ...reservation,
+        pickupDeadlineText: formatLocalDateTime(reservation.pickup_deadline)
+      }))
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post("/coordinator/outlets/:outletId/pickups/verify", requireRole("coordinator"), requireOutletAccess("outletId"), async (req, res, next) => {
+  const input = z.object({ pickupCode: z.string().trim().min(1).max(40) }).safeParse(req.body);
+  if (!input.success) return res.status(400).render("auth-result.njk", { title: "Check pickup code", message: "Enter the code shown on the student's pickup receipt." });
+  try {
+    await verifyPickup({
+      coordinatorProfileId: req.profile.id,
+      outletId: req.params.outletId,
+      pickupCode: input.data.pickupCode
+    });
+    res.render("auth-result.njk", { title: "Pickup verified", message: "This reservation has been collected and its code can no longer be used." });
+  } catch (error) {
+    if (error instanceof WorkflowError) {
+      return res.status(error.status).render("auth-result.njk", { title: "Pickup not verified", message: error.message });
+    }
+    next(error);
+  }
+});
 app.get("/admin/users/new", requireRole("admin"), async (_req, res, next) => {
   try {
     const [outlets, centres] = await Promise.all([

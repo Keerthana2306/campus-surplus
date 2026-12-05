@@ -1,0 +1,44 @@
+{% extends "layout.njk" %}
+{% block content %}
+<header class="dashboard-head">
+  <p class="eyebrow">Student / faculty · today</p>
+  <h1>Surplus menu</h1>
+  <p class="muted">Reserve whole portions. Pay the outlet counter when you collect.</p>
+</header>
+{% if listings.length %}
+  <div class="menu-table-wrap">
+    <table class="menu-table">
+      <thead><tr><th>Item</th><th>Outlet</th><th>Portions</th><th>Price</th><th>Collect by</th><th><span class="sr-only">Reserve</span></th></tr></thead>
+      <tbody>
+      {% for listing in listings %}
+        <tr>
+          <th scope="row"><span class="menu-item-name">{{ listing.item_name }}</span></th>
+          <td>{{ listing.outlet_name }}</td>
+          <td>{{ listing.available_quantity }} of {{ listing.initial_quantity }} available</td>
+          <td>
+            {% if listing.current_price_paise < listing.normal_price_paise %}<span class="price-old">{{ listing.originalPriceText }}</span>{% endif %}
+            <strong>{{ listing.currentPriceText }}</strong>
+          </td>
+          <td>{{ listing.collectByText }}</td>
+          <td>
+            {% if listing.available_quantity > 0 %}
+              <form method="post" action="/reservations" class="reserve-form">
+                <input type="hidden" name="_csrf" value="{{ csrfToken }}">
+                <input type="hidden" name="listingId" value="{{ listing.id }}">
+                <label class="sr-only" for="qty-{{ listing.id }}">Portions for {{ listing.item_name }}</label>
+                <input id="qty-{{ listing.id }}" type="number" name="quantity" min="1" max="{{ listing.available_quantity }}" step="1" value="1" required>
+                <button class="button button-primary" type="submit">Reserve</button>
+              </form>
+            {% else %}
+              <span class="muted">Sold out</span>
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% else %}
+  <section class="empty-state"><h2>No surplus posted right now</h2><p>Check back during the outlet's posting window.</p></section>
+{% endif %}
+{% endblock %}

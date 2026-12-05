@@ -1,0 +1,65 @@
+{% extends "layout.njk" %}
+{% block content %}
+<header class="dashboard-head">
+  <p class="eyebrow">Coordinator · daily workflow</p>
+  <h1>Today's outlet listings</h1>
+  <p class="muted">Post from the saved menu. The food use-by time is set and verified by an administrator.</p>
+</header>
+{% if not outlets.length %}
+  <section class="empty-state"><h2>No outlet assigned</h2><p>Ask an administrator to assign your coordinator account.</p></section>
+{% endif %}
+{% for outlet in outlets %}
+  <section class="workflow-panel">
+    <div class="section-heading">
+      <div><p class="eyebrow">Assigned outlet</p><h2>{{ outlet.outlet_name }}</h2></div>
+      <span class="status-badge">{{ "Closed today" if outlet.closed else "IST schedule" }}</span>
+    </div>
+    <p class="section-note">Posting {{ outlet.postingStartText }} · cutoff {{ outlet.reservationCutoffText }} · latest pickup {{ outlet.latestPickupText }}</p>
+    {% if outlet.menus.length and outlet.canPost %}
+      <form method="post" action="/coordinator/outlets/{{ outlet.outlet_id }}/listings" class="form-grid posting-form">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}">
+        <label>Item name
+          <select name="itemId" required>
+            <option value="">Choose from saved menu</option>
+            {% for item in outlet.menus %}<option value="{{ item.id }}">{{ item.name }} · {{ item.normalPriceText }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>Initial quantity
+          <input type="number" name="initialQuantity" min="1" step="1" inputmode="numeric" required>
+        </label>
+        <label>Collect by (IST)
+          <input type="time" name="collectBy" min="{{ outlet.reservationCutoffText }}" max="{{ outlet.latestPickupText }}" required>
+        </label>
+        <button class="button button-primary form-action" type="submit">Post today's surplus</button>
+      </form>
+    {% elif not outlet.menus.length %}
+      <p class="notice notice-info">An administrator must add a menu item before you can post.</p>
+    {% else %}
+      <p class="notice notice-info">Posting is not open at this time.</p>
+    {% endif %}
+    {% if outlet.listings.length %}
+      <div class="workflow-subsection">
+        <h3>Posted today</h3>
+        <div class="listing-list">
+          {% for listing in outlet.listings %}
+            <article class="listing-row">
+              <div>
+                <h3>{{ listing.item_name }}</h3>
+                <p class="muted">{{ listing.initial_quantity }} posted · {{ listing.available_quantity }} available · {{ listing.reservedQuantity }} reserved · collect by {{ listing.collectByText }}</p>
+                <p class="section-note">Verified food use-by {{ listing.foodUseByText }} · current price {{ listing.currentPriceText }}</p>
+              </div>
+              {% if listing.canMarkdown %}
+                <form method="post" action="/coordinator/outlets/{{ outlet.outlet_id }}/listings/{{ listing.id }}/markdown" class="inline-form">
+                  <input type="hidden" name="_csrf" value="{{ csrfToken }}">
+                  <label>Markdown price (₹)<input name="markdownPrice" inputmode="decimal" value="{{ listing.markdownPriceInput }}" required></label>
+                  <button class="button button-secondary" type="submit">Set markdown</button>
+                </form>
+              {% endif %}
+            </article>
+          {% endfor %}
+        </div>
+      </div>
+    {% endif %}
+  </section>
+{% endfor %}
+{% endblock %}

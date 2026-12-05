@@ -1,0 +1,21 @@
+{% extends "layout.njk" %}
+{% block content %}
+<section class="receipt-card">
+  <p class="eyebrow">Reservation confirmed</p>
+  <h1>Pickup receipt</h1>
+  <div class="receipt-item">
+    <h2>{{ receipt.itemName }}</h2>
+    <p class="muted">{{ receipt.outletName }}</p>
+  </div>
+  <dl class="receipt-details">
+    <div><dt>Portions</dt><dd>{{ receipt.quantity }}</dd></div>
+    <div><dt>Price per portion</dt><dd>{{ receipt.unitPriceText }}</dd></div>
+    <div><dt>Pay at counter</dt><dd>{{ receipt.totalPriceText }}</dd></div>
+    <div><dt>Collect by</dt><dd>{{ receipt.pickupDeadlineText }}</dd></div>
+  </dl>
+  <p class="receipt-code-label">Show this one-use code at pickup</p>
+  <p class="pickup-code" aria-label="One-use pickup code">{{ receipt.pickupCode }}</p>
+  <p class="section-note">Keep the code private until collection. This receipt is your only chance to view it again.</p>
+  <a class="button button-secondary" href="/reservations">My reservations</a>
+</section>
+{% endblock %}

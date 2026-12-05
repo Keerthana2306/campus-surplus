@@ -1,0 +1,72 @@
+{% extends "layout.njk" %}
+{% block content %}
+<header class="dashboard-head">
+  <p class="eyebrow">Administrator · outlet setup</p>
+  <h1>Outlets and menus</h1>
+  <p class="muted">Set each outlet's IST schedule, verified food use-by times, normal prices, and coordinator access.</p>
+</header>
+{% for outlet in outlets %}
+  <section class="workflow-panel">
+    <div class="section-heading">
+      <h2>{{ outlet.name }}</h2>
+      <span class="status-badge">{{ "Active" if outlet.active else "Inactive" }}</span>
+    </div>
+    <form method="post" action="/admin/outlets/{{ outlet.id }}/schedule" class="form-grid">
+      <input type="hidden" name="_csrf" value="{{ csrfToken }}">
+      <label>Posting starts (IST)<input type="time" name="postingStart" value="{{ outlet.postingStartText }}" required></label>
+      <label>Reservation cutoff (IST)<input type="time" name="reservationCutoff" value="{{ outlet.reservationCutoffText }}" required></label>
+      <label>Latest pickup (IST)<input type="time" name="latestPickup" value="{{ outlet.latestPickupText }}" required></label>
+      <label>Outlet closes (IST)<input type="time" name="closingTime" value="{{ outlet.closingTimeText }}" required></label>
+      <button class="button button-primary form-action" type="submit">Save schedule</button>
+    </form>
+
+    <div class="workflow-subsection">
+      <h3>Menu items</h3>
+      {% if outlet.menuItems.length %}
+        <div class="menu-admin-list">
+          {% for item in outlet.menuItems %}
+            <form method="post" action="/admin/outlets/{{ outlet.id }}/menu" class="menu-admin-row">
+              <input type="hidden" name="_csrf" value="{{ csrfToken }}">
+              <input type="hidden" name="id" value="{{ item.id }}">
+              <label>Item name<input name="name" value="{{ item.name }}" maxlength="100" required></label>
+              <label>Normal price (₹)<input name="normalPrice" inputmode="decimal" value="{{ item.normalPriceInput }}" required></label>
+              <label>Verified food use-by (IST)<input type="time" name="foodUseByTime" value="{{ item.foodUseByText }}" required></label>
+              <label class="checkbox-label"><input type="checkbox" name="active" {{ "checked" if item.active }}> Available for posting</label>
+              <button class="button button-secondary" type="submit">Save item</button>
+            </form>
+          {% endfor %}
+        </div>
+      {% else %}
+        <p class="muted">No menu items configured.</p>
+      {% endif %}
+      <form method="post" action="/admin/outlets/{{ outlet.id }}/menu" class="form-grid">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}">
+        <label>Item name<input name="name" maxlength="100" required></label>
+        <label>Normal price (₹)<input name="normalPrice" inputmode="decimal" placeholder="0.00" required></label>
+        <label>Verified food use-by (IST)<input type="time" name="foodUseByTime" required></label>
+        <button class="button button-primary form-action" type="submit">Add menu item</button>
+      </form>
+    </div>
+
+    <div class="workflow-subsection">
+      <h3>Coordinators</h3>
+      <form method="post" action="/admin/outlets/{{ outlet.id }}/coordinators" class="form-stack">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}">
+        {% if coordinators.length %}
+          <div class="coordinator-options">
+            {% for coordinator in coordinators %}
+              <label class="checkbox-label">
+                <input type="checkbox" name="coordinatorIds" value="{{ coordinator.id }}" {{ "checked" if coordinator.id in outlet.coordinatorIds }}>
+                <span>{{ coordinator.display_name }} <small>{{ coordinator.email }}</small></span>
+              </label>
+            {% endfor %}
+          </div>
+          <button class="button button-secondary" type="submit">Save assignments</button>
+        {% else %}
+          <p class="muted">Provision a coordinator account before assigning this outlet.</p>
+        {% endif %}
+      </form>
+    </div>
+  </section>
+{% endfor %}
+{% endblock %}

@@ -1,0 +1,29 @@
+{% extends "layout.njk" %}
+{% block content %}
+<header class="dashboard-head">
+  <p class="eyebrow">Coordinator · pickup counter</p>
+  <h1>Verify pickups</h1>
+  <p class="muted">Check the student's receipt and enter its one-use code. A code can confirm only one collection.</p>
+</header>
+{% if reservations.length %}
+  <div class="pickup-list">
+    {% for reservation in reservations %}
+      <article class="workflow-panel pickup-row">
+        <div>
+          <p class="eyebrow">{{ reservation.outlet_name }}</p>
+          <h2>{{ reservation.item_name }}</h2>
+          <p class="muted">{{ reservation.display_name }} · {{ reservation.quantity }} portions</p>
+          <p class="section-note">Collect by {{ reservation.pickupDeadlineText }}</p>
+        </div>
+        <form method="post" action="/coordinator/outlets/{{ reservation.outlet_id }}/pickups/verify" class="inline-form">
+          <input type="hidden" name="_csrf" value="{{ csrfToken }}">
+          <label>One-use pickup code<input name="pickupCode" autocomplete="off" required></label>
+          <button class="button button-primary" type="submit">Verify collection</button>
+        </form>
+      </article>
+    {% endfor %}
+  </div>
+{% else %}
+  <section class="empty-state"><h2>No pickups to verify</h2><p>Confirmed reservations for your assigned outlets will appear here.</p></section>
+{% endif %}
+{% endblock %}

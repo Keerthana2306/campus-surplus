@@ -121,11 +121,80 @@ small { font-weight: 400; }
 .one-time-link { overflow-wrap: anywhere; margin: var(--space-5) 0; padding: var(--space-4); border: 1px solid var(--line); border-radius: 4px; background: var(--cream); }
 .one-time-link a { font-size: var(--text-sm); }
 .dashboard-head { margin: 0 0 var(--space-6); }
-.workspace-nav { display: flex; flex-wrap: wrap; gap: var(--space-4); margin-bottom: var(--space-5); }
+.workspace-nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); margin-bottom: var(--space-5); }
 .workspace-nav a { font-size: var(--text-sm); font-weight: 600; }
+.workspace-link { display: flex; min-height: 72px; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--line); border-radius: 6px; background: var(--paper); text-decoration: none; }
+.workspace-link span:last-child { color: var(--forest); font-size: var(--text-lg); }
 .dashboard-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); }
 .dashboard-card { min-height: 180px; }
 .dashboard-card h2 { margin-bottom: var(--space-5); }
+.workflow-panel, .empty-state, .receipt-card {
+  margin-bottom: var(--space-5);
+  padding: clamp(20px, 4vw, 32px);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+}
+.workflow-panel > :last-child, .empty-state > :last-child { margin-bottom: 0; }
+.workflow-panel .section-heading { align-items: flex-start; }
+.workflow-panel h2 { margin-bottom: var(--space-2); }
+.workflow-subsection { margin-top: var(--space-6); padding-top: var(--space-5); border-top: 1px solid var(--line); }
+.workflow-subsection > h3 { margin: 0 0 var(--space-4); font-size: var(--text-base); }
+.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); align-items: end; }
+.form-action { justify-self: start; }
+.menu-admin-list, .listing-list, .reservation-list, .pickup-list { display: grid; gap: var(--space-3); }
+.menu-admin-row, .listing-row, .reservation-row, .pickup-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 0.9fr);
+  gap: var(--space-4);
+  align-items: center;
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.menu-admin-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.menu-admin-row label:nth-last-of-type(1) { grid-column: 1 / -1; }
+.checkbox-label { display: flex; align-items: center; gap: var(--space-2); font-weight: 500; }
+.checkbox-label input { width: 18px; min-height: 18px; margin: 0; accent-color: var(--forest); }
+.checkbox-label small { display: block; }
+.coordinator-options { display: grid; gap: var(--space-3); }
+.posting-form { margin: var(--space-5) 0; padding: var(--space-4); border-radius: 6px; background: var(--cream); }
+.listing-row h3 { margin: 0 0 var(--space-2); }
+.listing-row p { margin-bottom: var(--space-2); }
+.inline-form, .reserve-form { display: flex; align-items: end; gap: var(--space-3); }
+.inline-form label { flex: 1; }
+.status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--cream);
+  color: var(--forest-dark);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-transform: capitalize;
+}
+.notice-info { border: 1px solid var(--line); background: var(--cream); color: var(--charcoal); }
+.menu-table { width: 100%; border-collapse: collapse; background: var(--paper); }
+.menu-table th, .menu-table td { padding: var(--space-4); border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
+.menu-table thead th { color: var(--muted); font-size: var(--text-sm); font-weight: 600; }
+.menu-table tbody th { font-weight: 600; }
+.menu-item-name { font-family: "DM Serif Text", Georgia, serif; font-size: var(--text-lg); font-weight: 400; }
+.price-old { display: block; color: var(--muted); font-size: var(--text-sm); text-decoration: line-through; }
+.reserve-form input { width: 74px; min-height: 44px; }
+.receipt-card { width: min(620px, 100%); margin: 0 auto; padding: clamp(24px, 6vw, 48px); }
+.receipt-item { margin: var(--space-5) 0; padding: var(--space-4); border-left: 3px solid var(--forest); background: var(--cream); }
+.receipt-item h2 { font-family: "DM Serif Text", Georgia, serif; font-weight: 400; }
+.receipt-item p { margin: 0; }
+.receipt-details { display: grid; gap: var(--space-3); margin: 0 0 var(--space-5); }
+.receipt-details div { display: flex; justify-content: space-between; gap: var(--space-4); padding-bottom: var(--space-2); border-bottom: 1px solid var(--line); }
+.receipt-details dt { color: var(--muted); }
+.receipt-details dd { margin: 0; font-weight: 600; text-align: right; }
+.receipt-code-label { margin-bottom: var(--space-2); color: var(--forest-dark); font-weight: 600; }
+.pickup-code { margin: 0 0 var(--space-3); padding: var(--space-4); border: 1px dashed var(--forest); border-radius: 6px; background: var(--cream); font-size: clamp(1.5rem, 7vw, 2.2rem); font-weight: 700; letter-spacing: 0.16em; text-align: center; }
+.receipt-card .button { margin-top: var(--space-4); }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 .site-footer { min-height: 76px; gap: var(--space-4); border-top: 1px solid var(--line); color: var(--muted); font-size: var(--text-sm); }
 
 @media (max-width: 620px) {
@@ -133,9 +202,20 @@ small { font-weight: 400; }
   .site-header { min-height: 68px; }
   .page-shell { width: calc(100% - 32px); padding: 40px 0; }
   .intro { margin-bottom: var(--space-7); }
-  .role-grid, .dashboard-grid { grid-template-columns: 1fr; }
+  .role-grid, .dashboard-grid, .workspace-nav { grid-template-columns: 1fr; }
   .role-card { min-height: 116px; padding: var(--space-4); }
   .section-heading { align-items: flex-start; flex-direction: column; gap: var(--space-2); }
   .site-footer { align-items: flex-start; flex-direction: column; justify-content: center; gap: 2px; padding: var(--space-4) 0; }
   .auth-links { align-items: flex-start; flex-direction: column; }
+  .form-grid, .menu-admin-row, .listing-row, .reservation-row, .pickup-row { grid-template-columns: 1fr; }
+  .menu-admin-row label:nth-last-of-type(1) { grid-column: auto; }
+  .menu-table thead { display: none; }
+  .menu-table, .menu-table tbody, .menu-table tr, .menu-table th, .menu-table td { display: block; width: 100%; }
+  .menu-table { background: transparent; }
+  .menu-table tbody { display: grid; gap: var(--space-3); }
+  .menu-table tr { padding: var(--space-4); border: 1px solid var(--line); border-radius: 6px; background: var(--paper); }
+  .menu-table th, .menu-table td { padding: var(--space-2) 0; border: 0; }
+  .menu-table tr th:first-child { padding-top: 0; }
+  .menu-table td:last-child { padding-bottom: 0; }
+  .reserve-form { justify-content: flex-start; }
 }
