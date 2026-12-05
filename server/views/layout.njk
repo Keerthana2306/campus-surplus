@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>{{ title }} · Campus Surplus</title>
+  <link rel="stylesheet" href="/assets/css/site.css">
+</head>
+<body>
+  <header class="site-header">
+    <a class="wordmark" href="/" aria-label="Campus Surplus home">Campus <span>Surplus</span></a>
+    {% if profile %}
+      <nav class="user-nav" aria-label="Account navigation">
+        <span>{{ profile.display_name }}</span>
+        <form action="/logout" method="post">
+          <input type="hidden" name="_csrf" value="{{ csrfToken }}">
+          <button class="text-button" type="submit">Sign out</button>
+        </form>
+      </nav>
+    {% else %}
+      <a class="quiet-link" href="/signin/student">Sign in</a>
+    {% endif %}
+  </header>
+  <main class="page-shell">
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="site-footer"><span>BMS Institute of Technology and Management</span><span>Food Waste Logistics Tracking App</span></footer>
+</body>
+</html>

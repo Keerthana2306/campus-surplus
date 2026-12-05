@@ -1,0 +1,24 @@
+{% extends "layout.njk" %}
+{% block content %}
+<section class="auth-layout">
+  <a class="back-link" href="/">← Home</a>
+  <div class="auth-card">
+    <p class="eyebrow">Student &amp; faculty</p>
+    {% if enabled %}
+      <h1>Create your account</h1>
+      <p class="muted">Use your BMSIT email. We'll send a confirmation link before your account is activated.</p>
+      {% if error %}<p class="notice notice-error" role="alert">{{ error }}</p>{% endif %}
+      <form method="post" action="/signup" class="form-stack">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}">
+        <label>Institute email<input name="email" type="email" autocomplete="email" required></label>
+        <label>Password<input name="password" type="password" autocomplete="new-password" minlength="12" required><small>Use at least 12 characters.</small></label>
+        <button class="button button-primary" type="submit">Send confirmation email</button>
+      </form>
+    {% else %}
+      <h1>Sign-up is paused</h1>
+      <p class="muted">Student and faculty registration is temporarily closed. Please check back later or contact your campus administrator.</p>
+      <a class="button button-secondary" href="/signin/student">Return to sign in</a>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}

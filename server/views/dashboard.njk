@@ -1,0 +1,19 @@
+{% extends "layout.njk" %}
+{% block content %}
+<section class="dashboard-head">
+  <p class="eyebrow">{{ dashboard.label }} workspace</p>
+  <h1>{{ dashboard.label }}</h1>
+  <p class="muted">Your campus workspace is ready. Tools will appear here as they are enabled.</p>
+  {% if profile.role == "admin" %}
+    <a class="button button-primary" href="/admin/users/new">Provision an account</a>
+  {% endif %}
+</section>
+<nav class="workspace-nav" aria-label="{{ dashboard.label }} navigation">
+  {% for item in dashboard.items %}<a href="#{{ item.id }}">{{ item.label }}</a>{% endfor %}
+</nav>
+<section class="dashboard-grid" aria-label="Workspace sections">
+  {% for item in dashboard.items %}
+    <article class="dashboard-card" id="{{ item.id }}"><span class="eyebrow">Workspace</span><h2>{{ item.label }}</h2><p class="muted">No activity to show yet.</p></article>
+  {% endfor %}
+</section>
+{% endblock %}

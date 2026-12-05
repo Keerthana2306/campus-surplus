@@ -1,0 +1,10 @@
+{% extends "layout.njk" %}
+{% block content %}
+<section class="message-card">
+  <p class="eyebrow">Account provisioned</p>
+  <h1>{{ title }}</h1>
+  <p class="muted">A password setup link for {{ email }} is shown once. Copy it now and share it securely.</p>
+  <div class="one-time-link"><a href="{{ confirmUrl }}">{{ confirmUrl }}</a></div>
+  <a href="/dashboard" class="button button-secondary">Return to workspace</a>
+</section>
+{% endblock %}
