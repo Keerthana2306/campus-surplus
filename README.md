@@ -61,6 +61,8 @@ Set the Supabase Auth Site URL to `PUBLIC_ORIGIN`, and allow that origin in the 
 
 RLS is enabled with no client policies, and client roles are revoked from public tables. Server database access uses the transaction-pooler connection; migrations use the session-pooler connection.
 
+Provisioned staff creation commits a short-lived, email-normalized nonce record before calling Supabase Auth. The `auth.users` trigger consumes that one-time record for non-campus addresses; clients cannot read or write the table. The first-admin flow reserves its provisioning record before calling Auth as well. Student/faculty profiles remain server-created only after a confirmed `@bmsit.in` address is rechecked.
+
 ## Commands
 
 | Command | Purpose |
