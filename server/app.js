@@ -19,7 +19,12 @@ app.set("trust proxy", 1);
 nunjucks.configure(path.join(directory, "views"), { autoescape: true, express: app, noCache: env.NODE_ENV !== "production" });
 app.set("view engine", "njk");
 app.set("views", path.join(directory, "views"));
-app.use(helmet({ contentSecurityPolicy: { directives: { "script-src": ["'self'"], "style-src": ["'self'"] } } }));
+app.use(helmet({
+  // Native form POSTs need a browser-supplied Origin for the CSRF check.
+  // Send only the origin as the referrer, keeping setup tokens out of it.
+  referrerPolicy: { policy: "strict-origin" },
+  contentSecurityPolicy: { directives: { "script-src": ["'self'"], "style-src": ["'self'"] } }
+}));
 app.use(express.urlencoded({ extended: false, limit: "20kb" }));
 app.use(express.json({ limit: "20kb" }));
 app.use(cookieParser());
