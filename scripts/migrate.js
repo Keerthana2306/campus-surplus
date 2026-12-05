@@ -1,18 +1,21 @@
+import "dotenv/config";
 import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { z } from "zod";
-import { env } from "../server/lib/env.js";
 
 const { Client } = pg;
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const files = (await readdir(path.join(root, "db", "migrations"))).filter((file) => /^\d+_.+\.sql$/.test(file)).sort();
-const directDatabaseUrl = z.string().min(1).parse(env.DIRECT_DATABASE_URL);
+const migrationConfig = z.object({
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  DIRECT_DATABASE_URL: z.string().min(1)
+}).parse(process.env);
 const client = new Client({
-  connectionString: directDatabaseUrl,
-  ssl: env.NODE_ENV === "production" ? { rejectUnauthorized: false } : undefined
+  connectionString: migrationConfig.DIRECT_DATABASE_URL,
+  ssl: migrationConfig.NODE_ENV === "production" ? { rejectUnauthorized: false } : undefined
 });
 
 await client.connect();

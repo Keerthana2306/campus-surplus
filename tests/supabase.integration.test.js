@@ -64,6 +64,15 @@ test("database migrations are idempotent on the test project", integration, () =
   execFileSync(process.execPath, ["scripts/migrate.js"], { stdio: "pipe", env: process.env });
 });
 
+test("health check reports the test database and current migration", integration, async () => {
+  const { app } = await import("../server/app.js");
+  const response = await request(app).get("/healthz");
+  assert.equal(response.status, 200);
+  assert.equal(response.body.status, "ok");
+  assert.equal(response.body.database, "ok");
+  assert.equal(response.body.migrationVersion, "009");
+});
+
 test("auth domain trigger rejects unprovisioned domains and permits provisioned staff", integration, async () => {
   const admin = createClient(projectUrl, testSecret, { auth: { persistSession: false } });
   const randomPart = randomUUID();
@@ -230,6 +239,8 @@ test("first-admin bootstrap provisions before Auth and closes setup", integratio
     assert.equal(response.status, 404);
     return;
   }
+  const setupPage = await request(app).get(`/setup?token=${encodeURIComponent(process.env.SETUP_TOKEN)}`);
+  assert.equal(setupPage.status, 200);
   const email = `bootstrap-${randomUUID()}@example.invalid`;
   let createdUserId;
   try {

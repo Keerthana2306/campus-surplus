@@ -79,6 +79,8 @@ Provisioned staff creation commits a short-lived, email-normalized nonce record 
 
 After confirming the production `.env` values point to the production Supabase project, run `npm run migrate` from the trusted deployment environment. This uses `DIRECT_DATABASE_URL`; do not run it with test credentials if production is intended, and do not commit either set of credentials.
 
+For the hosted skeleton's Vercel settings, variable scopes, email templates, and production bootstrap order, see [docs/DEPLOY.md](./docs/DEPLOY.md).
+
 ## Routes in Phase 1
 
 - Public role chooser `/` and role sign-ins `/signin/student`, `/signin/coordinator`, `/signin/admin`, `/signin/centre`

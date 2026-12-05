@@ -51,6 +51,17 @@ test("missing page renders the not-found page", async () => {
   assert.match(response.text, /We couldn't find that page/);
 });
 
+test("public files use paths served directly from Vercel's public directory", async () => {
+  const response = await request(app).get("/css/site.css");
+  assert.equal(response.status, 200);
+  assert.match(response.text, /@font-face/);
+});
+
+test("Vercel function entry exports the Express application", async () => {
+  const { default: handler } = await import("../api/index.js");
+  assert.equal(handler, app);
+});
+
 test("public utility and error routes render or redirect", async () => {
   const routes = [
     ["/forgot-password", 200],

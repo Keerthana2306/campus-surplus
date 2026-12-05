@@ -13,6 +13,7 @@ import { ACCESS_COOKIE, REFRESH_COOKIE, clearSessionCookies, setSessionCookies }
 import { attachUser, requireAuth, requireRole, securityMiddleware } from "./middleware/security.js";
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
+const publicDirectory = path.join(directory, "..", "public");
 export const app = express();
 app.set("trust proxy", 1);
 nunjucks.configure(path.join(directory, "views"), { autoescape: true, express: app, noCache: env.NODE_ENV !== "production" });
@@ -22,7 +23,7 @@ app.use(helmet({ contentSecurityPolicy: { directives: { "script-src": ["'self'"]
 app.use(express.urlencoded({ extended: false, limit: "20kb" }));
 app.use(express.json({ limit: "20kb" }));
 app.use(cookieParser());
-app.use("/assets", express.static(path.join(directory, "..", "public"), { maxAge: env.NODE_ENV === "production" ? "1d" : 0 }));
+app.use(express.static(publicDirectory, { maxAge: env.NODE_ENV === "production" ? "1d" : 0 }));
 app.use(securityMiddleware);
 app.use(attachUser);
 

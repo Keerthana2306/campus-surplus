@@ -1,6 +1,6 @@
 @font-face {
   font-family: "Instrument Sans";
-  src: url("/assets/fonts/instrument-sans/instrument-sans-latin-400-normal.woff2") format("woff2");
+  src: url("/fonts/instrument-sans/instrument-sans-latin-400-normal.woff2") format("woff2");
   font-style: normal;
   font-weight: 400;
   font-display: swap;
@@ -8,7 +8,7 @@
 
 @font-face {
   font-family: "Instrument Sans";
-  src: url("/assets/fonts/instrument-sans/instrument-sans-latin-600-normal.woff2") format("woff2");
+  src: url("/fonts/instrument-sans/instrument-sans-latin-600-normal.woff2") format("woff2");
   font-style: normal;
   font-weight: 600;
   font-display: swap;
@@ -16,7 +16,7 @@
 
 @font-face {
   font-family: "DM Serif Text";
-  src: url("/assets/fonts/dm-serif-text/dm-serif-text-latin-400-normal.woff2") format("woff2");
+  src: url("/fonts/dm-serif-text/dm-serif-text-latin-400-normal.woff2") format("woff2");
   font-style: normal;
   font-weight: 400;
   font-display: swap;

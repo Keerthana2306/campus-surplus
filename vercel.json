@@ -7,6 +7,6 @@
     }
   },
   "rewrites": [
-    { "source": "/(.*)", "destination": "/api" }
+    { "source": "/:path((?!css/|fonts/).*)", "destination": "/api" }
   ]
 }
