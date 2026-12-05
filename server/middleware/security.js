@@ -8,7 +8,11 @@ const publicOrigin = new URL(env.PUBLIC_ORIGIN).origin;
 export function securityMiddleware(req, res, next) {
   if (!safeMethods.has(req.method)) {
     const origin = req.get("origin");
-    if (origin !== publicOrigin) {
+    // A native form can send an opaque Origin. Only trust the browser's
+    // same-origin Fetch Metadata for that case; still require the CSRF pair.
+    const sameOriginForm = origin === "null" && req.get("sec-fetch-site") === "same-origin"
+      && req.get("sec-fetch-mode") === "navigate" && req.is("application/x-www-form-urlencoded");
+    if (origin !== publicOrigin && !sameOriginForm) {
       return res.status(403).render("errors/403.njk");
     }
     if (!verifyCsrfToken(req.cookies.csrf) || req.body?._csrf !== req.cookies.csrf) {
