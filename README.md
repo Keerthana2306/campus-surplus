@@ -2,7 +2,7 @@
 
 Food Waste Logistics Tracking App for Institutional Canteens at BMS Institute of Technology and Management (BMSIT&M).
 
-Phase 1 provides role-specific sign-in, student/faculty email confirmation, one-time administrator bootstrap, server-side profile authorization, Postgres-backed throttling, and the initial outlet/access schema.
+The app provides four role-specific portals, verified student/faculty registration, one-time administrator bootstrap, server-side profile authorization, Postgres-backed throttling, and a complete outlet workflow from scheduled posting through pickup and donation closeout.
 
 ## Requirements
 
@@ -81,13 +81,24 @@ After confirming the production `.env` values point to the production Supabase p
 
 For the hosted skeleton's Vercel settings, variable scopes, email templates, and production bootstrap order, see [docs/DEPLOY.md](./docs/DEPLOY.md).
 
-## Routes in Phase 1
+## Outlet workflow
+
+Administrators configure each outlet's IST schedule, saved menu items and prices, and coordinator assignments at `/admin/outlets`. They create and approve Donation Centres at `/admin/centres` and provision centre users through People & access.
+
+Coordinators post from saved menu details with only an item, whole initial quantity, and collect-by time. Students and faculty reserve whole portions at `/menu`; each receipt shows its one-use pickup code and fixed reservation price. Coordinators verify pickups at `/coordinator/pickups`. After cutoff and active pickups are resolved, coordinators offer eligible unreserved food to approved centres, record actual handoff or disposal in kilograms, and administrators review portion and weight totals separately at `/admin/activity`.
+
+All workflow writes are server-authorized against the current database profile and outlet/centre assignments. Contended changes use Postgres transactions and row locks. Migrations 010 and 011 add postings/reservations/pickups and donation/activity respectively.
+
+## Routes
 
 - Public role chooser `/` and role sign-ins `/signin/student`, `/signin/coordinator`, `/signin/admin`, `/signin/centre`
 - Student/faculty registration `/signup`; email confirmation `/auth/confirm`
 - `/forgot-password`, `/logout`, `/dashboard`
 - Admin staff provisioning at `/admin/users/new` (requires an active admin profile)
+- Admin outlet configuration `/admin/outlets`, centre approval `/admin/centres`, and activity `/admin/activity`
+- Coordinator listings `/coordinator/outlets`, pickup verification `/coordinator/pickups`, and donation closeout `/coordinator/donations`
+- Student menu and reservations `/menu` and `/reservations`; centre offers `/centre/donations`
 - One-time first-admin setup `/setup?token=...`
 - Health probe `/healthz`; it reports the applied migration version and database connectivity only
 
-All protected requests load the current profile from Postgres. Roles and assignments are not taken from auth metadata or client input.
+All protected requests load the current profile from Postgres. Roles and assignments are not taken from auth metadata or client input. The test project is the only project to use for local migration and integration-test commands; production migration/deployment steps are in [docs/DEPLOY.md](./docs/DEPLOY.md).

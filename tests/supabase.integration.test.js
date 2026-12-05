@@ -73,7 +73,7 @@ test("health check reports the test database and current migration", integration
   assert.equal(response.status, 200);
   assert.equal(response.body.status, "ok");
   assert.equal(response.body.database, "ok");
-  assert.equal(response.body.migrationVersion, "010");
+  assert.equal(response.body.migrationVersion, "011");
 });
 
 test("auth domain trigger rejects unprovisioned domains and permits provisioned staff", integration, async () => {
@@ -140,7 +140,7 @@ test("throttle locks after five failed events", integration, async () => {
 
 test("publishable key cannot read public tables", integration, async () => {
   const client = createClient(projectUrl, process.env.SUPABASE_PUBLISHABLE_KEY, { auth: { persistSession: false } });
-  for (const table of ["outlets", "menu_items", "food_listings", "reservations"]) {
+  for (const table of ["outlets", "menu_items", "food_listings", "reservations", "donation_offers", "donation_responses", "donation_dispositions"]) {
     const { data, error } = await client.from(table).select("id").limit(1);
     assert.ok(error || data.length === 0, `publishable key should not read ${table}`);
   }
@@ -575,5 +575,218 @@ test("one outlet completes admin setup, posting, reservation, release, and picku
         );
       }
     }
+  }
+});
+
+test("approved centres can accept once and closeout keeps kilograms separate from portions", integration, async () => {
+  const adminClient = createClient(projectUrl, testSecret, { auth: { persistSession: false } });
+  const { pool } = await import("../server/lib/db.js");
+  const { app } = await import("../server/app.js");
+  const suffix = randomUUID();
+  const password = `Temp-${randomUUID()}-Long!`;
+  const users = [];
+  const centreIds = [];
+  const menuItemIds = [];
+  const listingIds = [];
+  const offerIds = [];
+  let outletId;
+
+  async function signedInAgent(role, email) {
+    const agent = request.agent(app);
+    const page = await agent.get(`/signin/${role}`);
+    assert.equal(page.status, 200);
+    const csrfCookie = page.headers["set-cookie"].find((cookie) => cookie.startsWith("csrf="));
+    assert.ok(csrfCookie);
+    const csrf = decodeURIComponent(csrfCookie.slice(5).split(";")[0]);
+    const response = await agent
+      .post(`/signin/${role}`)
+      .set("Origin", process.env.PUBLIC_ORIGIN)
+      .send({ email, password, _csrf: csrf });
+    assert.equal(response.status, 302);
+    return { agent, csrf };
+  }
+
+  async function createStaff(email, displayName, role) {
+    const account = await createProvisionedUser(adminClient, email, password);
+    users.push(account);
+    await pool.query(
+      `INSERT INTO public.profiles (id, email, display_name, role, status)
+       VALUES ($1, $2, $3, $4, 'active')`,
+      [account.user.id, account.email, displayName, role]
+    );
+    await pool.query(
+      "DELETE FROM public.auth_provisioning WHERE email = $1 AND provisioning_nonce = $2",
+      [account.email, account.nonce]
+    );
+    return account.user.id;
+  }
+
+  try {
+    const outlet = await pool.query("SELECT id FROM public.outlets WHERE name = 'Food Court'");
+    outletId = outlet.rows[0].id;
+    await createStaff(`donation-admin-${suffix}@example.invalid`, "Donation Admin", "admin");
+    const coordinatorId = await createStaff(`donation-coordinator-${suffix}@example.invalid`, "Donation Coordinator", "coordinator");
+    await pool.query(
+      "INSERT INTO public.coordinator_outlets (profile_id, outlet_id) VALUES ($1, $2)",
+      [coordinatorId, outletId]
+    );
+
+    const adminEmail = `donation-admin-${suffix}@example.invalid`;
+    const coordinatorEmail = `donation-coordinator-${suffix}@example.invalid`;
+    const adminSession = await signedInAgent("admin", adminEmail);
+    const adminPage = await adminSession.agent.get("/admin/centres");
+    assert.equal(adminPage.status, 200);
+    for (const [label, name] of [["A", `Donation Centre A ${suffix}`], ["B", `Donation Centre B ${suffix}`]]) {
+      const response = await adminSession.agent
+        .post("/admin/centres")
+        .set("Origin", process.env.PUBLIC_ORIGIN)
+        .send({ _csrf: adminSession.csrf, name, approved: "on" });
+      assert.equal(response.status, 302);
+      const centre = await pool.query("SELECT id FROM public.centres WHERE name = $1 AND approved", [name]);
+      assert.equal(centre.rows.length, 1);
+      centreIds.push(centre.rows[0].id);
+      const centreUserId = await createStaff(
+        `donation-centre-${label}-${suffix}@example.invalid`,
+        `Donation Centre ${label}`,
+        "centre"
+      );
+      await pool.query(
+        "INSERT INTO public.centre_users (profile_id, centre_id) VALUES ($1, $2)",
+        [centreUserId, centre.rows[0].id]
+      );
+    }
+
+    for (const itemName of [`Handoff meal ${suffix}`, `Discard meal ${suffix}`]) {
+      const item = await pool.query(
+        `INSERT INTO public.menu_items (outlet_id, name, normal_price_paise, food_use_by_time)
+         VALUES ($1, $2, 300, '23:59') RETURNING id`,
+        [outletId, itemName]
+      );
+      menuItemIds.push(item.rows[0].id);
+      const listing = await pool.query(
+        `INSERT INTO public.food_listings
+           (outlet_id, menu_item_id, coordinator_profile_id, service_date, item_name,
+            normal_price_paise, initial_quantity, available_quantity,
+            reservation_cutoff_at, collect_by, food_use_by_at)
+         VALUES ($1, $2, $3, (now() AT TIME ZONE 'Asia/Kolkata')::date, $4,
+                 300, 3, 3, now() - interval '1 minute',
+                 now() + interval '10 minutes', now() + interval '30 minutes')
+         RETURNING id`,
+        [outletId, item.rows[0].id, coordinatorId, itemName]
+      );
+      listingIds.push(listing.rows[0].id);
+    }
+
+    const coordinatorSession = await signedInAgent("coordinator", coordinatorEmail);
+    const firstOfferResponse = await coordinatorSession.agent
+      .post(`/coordinator/outlets/${outletId}/donations`)
+      .set("Origin", process.env.PUBLIC_ORIGIN)
+      .send({
+        _csrf: coordinatorSession.csrf,
+        listingId: listingIds[0],
+        measuredKilograms: "1.400"
+      });
+    assert.equal(firstOfferResponse.status, 302);
+    assert.equal(firstOfferResponse.headers.location, "/coordinator/donations");
+    const firstOffer = await pool.query("SELECT id FROM public.donation_offers WHERE listing_id = $1", [listingIds[0]]);
+    offerIds.push(firstOffer.rows[0].id);
+
+    const secondOfferResponse = await coordinatorSession.agent
+      .post(`/coordinator/outlets/${outletId}/donations`)
+      .set("Origin", process.env.PUBLIC_ORIGIN)
+      .send({
+        _csrf: coordinatorSession.csrf,
+        listingId: listingIds[1],
+        measuredKilograms: "0.700"
+      });
+    assert.equal(secondOfferResponse.status, 302);
+    const secondOffer = await pool.query("SELECT id FROM public.donation_offers WHERE listing_id = $1", [listingIds[1]]);
+    offerIds.push(secondOffer.rows[0].id);
+
+    const centreAEmail = `donation-centre-A-${suffix}@example.invalid`;
+    const centreBEmail = `donation-centre-B-${suffix}@example.invalid`;
+    const centreASession = await signedInAgent("centre", centreAEmail);
+    const centreBSession = await signedInAgent("centre", centreBEmail);
+    const centrePage = await centreASession.agent.get("/centre/donations");
+    assert.equal(centrePage.status, 200);
+    assert.match(centrePage.text, /1\.400 kg/);
+
+    const decline = await centreBSession.agent
+      .post(`/centre/donations/${offerIds[0]}/respond`)
+      .set("Origin", process.env.PUBLIC_ORIGIN)
+      .send({ _csrf: centreBSession.csrf, decision: "declined" });
+    assert.equal(decline.status, 302);
+    const accept = await centreASession.agent
+      .post(`/centre/donations/${offerIds[0]}/respond`)
+      .set("Origin", process.env.PUBLIC_ORIGIN)
+      .send({ _csrf: centreASession.csrf, decision: "accepted" });
+    assert.equal(accept.status, 302);
+    const secondAcceptance = await centreBSession.agent
+      .post(`/centre/donations/${offerIds[0]}/respond`)
+      .set("Origin", process.env.PUBLIC_ORIGIN)
+      .send({ _csrf: centreBSession.csrf, decision: "accepted" });
+    assert.equal(secondAcceptance.status, 409);
+
+    const handoffPartOne = await coordinatorSession.agent
+      .post(`/coordinator/outlets/${outletId}/donations/${offerIds[0]}/disposition`)
+      .set("Origin", process.env.PUBLIC_ORIGIN)
+      .send({ _csrf: coordinatorSession.csrf, outcome: "handed_over", actualKilograms: "1.000" });
+    assert.equal(handoffPartOne.status, 302);
+    const handoffPartTwo = await coordinatorSession.agent
+      .post(`/coordinator/outlets/${outletId}/donations/${offerIds[0]}/disposition`)
+      .set("Origin", process.env.PUBLIC_ORIGIN)
+      .send({ _csrf: coordinatorSession.csrf, outcome: "handed_over", actualKilograms: "0.400" });
+    assert.equal(handoffPartTwo.status, 302);
+
+    const centreBDeclineSecond = await centreBSession.agent
+      .post(`/centre/donations/${offerIds[1]}/respond`)
+      .set("Origin", process.env.PUBLIC_ORIGIN)
+      .send({ _csrf: centreBSession.csrf, decision: "declined" });
+    assert.equal(centreBDeclineSecond.status, 302);
+    const disposed = await coordinatorSession.agent
+      .post(`/coordinator/outlets/${outletId}/donations/${offerIds[1]}/disposition`)
+      .set("Origin", process.env.PUBLIC_ORIGIN)
+      .send({ _csrf: coordinatorSession.csrf, outcome: "discarded", actualKilograms: "0.700" });
+    assert.equal(disposed.status, 302);
+
+    const listingBalances = await pool.query(
+      `SELECT l.initial_quantity, l.available_quantity, d.portions_offered
+       FROM public.food_listings l
+       JOIN public.donation_offers d ON d.listing_id = l.id
+       WHERE l.id = ANY($1::uuid[])`,
+      [listingIds]
+    );
+    assert.equal(listingBalances.rows.reduce((sum, row) => sum + row.initial_quantity, 0), 6);
+    assert.equal(listingBalances.rows.reduce((sum, row) => sum + row.portions_offered, 0), 6);
+    assert.equal(listingBalances.rows.reduce((sum, row) => sum + row.available_quantity, 0), 0);
+
+    const activityPage = await adminSession.agent.get("/admin/activity");
+    assert.equal(activityPage.status, 200);
+    assert.match(activityPage.text, /Handoff meal/);
+    assert.match(activityPage.text, /Discard meal/);
+    assert.match(activityPage.text, /1\.400 kg/);
+    assert.match(activityPage.text, /0\.700 kg/);
+    const activity = await pool.query(
+      `SELECT l.item_name, sum(dq.quantity_grams) FILTER (WHERE dq.outcome = 'handed_over') AS handed,
+              sum(dq.quantity_grams) FILTER (WHERE dq.outcome = 'discarded') AS discarded
+       FROM public.food_listings l
+       JOIN public.donation_offers d ON d.listing_id = l.id
+       JOIN public.donation_dispositions dq ON dq.offer_id = d.id
+       WHERE l.id = ANY($1::uuid[])
+       GROUP BY l.item_name`,
+      [listingIds]
+    );
+    assert.equal(activity.rows.find((row) => row.item_name.startsWith("Handoff"))?.handed, "1400");
+    assert.equal(activity.rows.find((row) => row.item_name.startsWith("Discard"))?.discarded, "700");
+  } finally {
+    if (offerIds.length) {
+      await pool.query("DELETE FROM public.donation_dispositions WHERE offer_id = ANY($1::uuid[])", [offerIds]);
+      await pool.query("DELETE FROM public.donation_responses WHERE offer_id = ANY($1::uuid[])", [offerIds]);
+      await pool.query("DELETE FROM public.donation_offers WHERE id = ANY($1::uuid[])", [offerIds]);
+    }
+    if (listingIds.length) await pool.query("DELETE FROM public.food_listings WHERE id = ANY($1::uuid[])", [listingIds]);
+    if (menuItemIds.length) await pool.query("DELETE FROM public.menu_items WHERE id = ANY($1::uuid[])", [menuItemIds]);
+    for (const user of users) await adminClient.auth.admin.deleteUser(user.user.id);
+    if (centreIds.length) await pool.query("DELETE FROM public.centres WHERE id = ANY($1::uuid[])", [centreIds]);
   }
 });

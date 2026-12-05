@@ -1,0 +1,56 @@
+{% extends "layout.njk" %}
+{% block content %}
+<header class="dashboard-head">
+  <p class="eyebrow">Coordinator · after cutoff</p>
+  <h1>Donation and closeout</h1>
+  <p class="muted">Weigh eligible unreserved food. Portions and measured kilograms are recorded separately.</p>
+</header>
+{% if listings.length %}
+  <div class="donation-list">
+    {% for listing in listings %}
+      <article class="workflow-panel">
+        <div class="section-heading">
+          <div><p class="eyebrow">{{ listing.outlet_name }}</p><h2>{{ listing.item_name }}</h2></div>
+          {% if listing.offer_status %}<span class="status-badge">{{ listing.offer_status }}</span>{% else %}<span class="status-badge">Not offered</span>{% endif %}
+        </div>
+        <p class="muted">{{ listing.available_quantity }} unreserved portions · verified food use-by {{ listing.foodUseByText }}</p>
+        {% if listing.can_offer %}
+          <form method="post" action="/coordinator/outlets/{{ listing.outlet_id }}/donations" class="form-grid">
+            <input type="hidden" name="_csrf" value="{{ csrfToken }}">
+            <input type="hidden" name="listingId" value="{{ listing.listing_id }}">
+            <label>Measured weight (kg)<input type="number" name="measuredKilograms" min="0.001" step="0.001" inputmode="decimal" required></label>
+            <button class="button button-primary form-action" type="submit">Offer to approved centres</button>
+          </form>
+        {% elif not listing.offer_id and listing.available_quantity > 0 %}
+          <p class="notice notice-info">Wait for confirmed pickups to be collected or expire before weighing the remainder.</p>
+        {% endif %}
+        {% if listing.offer_id %}
+          <div class="workflow-subsection">
+            <p><strong>{{ listing.portions_offered }} portions offered</strong> · {{ listing.measuredText }} measured</p>
+            {% if listing.centre_name %}<p class="muted">Accepted by {{ listing.centre_name }}</p>{% endif %}
+            <p class="section-note">{{ listing.handedOverText }} handed over · {{ listing.discardedText }} discarded · {{ listing.remainingText }} unresolved</p>
+            {% if listing.canHandover %}
+              <form method="post" action="/coordinator/outlets/{{ listing.outlet_id }}/donations/{{ listing.offer_id }}/disposition" class="inline-form">
+                <input type="hidden" name="_csrf" value="{{ csrfToken }}">
+                <input type="hidden" name="outcome" value="handed_over">
+                <label>Actual handoff (kg)<input type="number" name="actualKilograms" min="0.001" max="{{ listing.remainingKilogramsInput }}" step="0.001" inputmode="decimal" required></label>
+                <button class="button button-primary" type="submit">Record handoff</button>
+              </form>
+            {% endif %}
+            {% if listing.canDiscard %}
+              <form method="post" action="/coordinator/outlets/{{ listing.outlet_id }}/donations/{{ listing.offer_id }}/disposition" class="inline-form">
+                <input type="hidden" name="_csrf" value="{{ csrfToken }}">
+                <input type="hidden" name="outcome" value="discarded">
+                <label>Actual disposal (kg)<input type="number" name="actualKilograms" min="0.001" max="{{ listing.remainingKilogramsInput }}" step="0.001" inputmode="decimal" required></label>
+                <button class="button button-secondary" type="submit">Record disposal</button>
+              </form>
+            {% endif %}
+          </div>
+        {% endif %}
+      </article>
+    {% endfor %}
+  </div>
+{% else %}
+  <section class="empty-state"><h2>No food ready for closeout</h2><p>After cutoff and confirmed pickups are resolved, eligible listings will appear here.</p></section>
+{% endif %}
+{% endblock %}

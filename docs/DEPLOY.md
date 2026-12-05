@@ -83,7 +83,7 @@ The application rechecks the verified email against the exact `@bmsit.in` domain
 ## Production migration and launch order
 
 1. **Import and configure, but do not validate Auth flows yet.** Set the Vercel Production settings above and the Supabase Site URL/redirect allow-list. Confirm `SUPABASE_URL`, `DATABASE_URL`, and the session-pooler URI all identify the intended production project. Keep the Supabase test project values in local `.env`.
-2. **Apply migrations 001–009 to the intended production project.** In a PowerShell session, set `NODE_ENV` and temporarily provide the production session-pooler URI, then run:
+2. **Apply migrations 001–011 to the intended production project, in numeric order.** This includes 009 (Auth provisioning guard), 010 (campus postings and pickup), and 011 (donation and activity). In a PowerShell session, set `NODE_ENV` and temporarily provide the production session-pooler URI, then run:
 
    ```powershell
    $env:NODE_ENV = 'production'
@@ -92,12 +92,25 @@ The application rechecks the verified email against the exact `@bmsit.in` domain
    Remove-Item Env:DIRECT_DATABASE_URL
    ```
 
-   Enter the URI privately in your terminal; do not paste it into chat, Git, Vercel settings, or logs. Review the migration output for versions `001` through `009` as applied or already applied. The runner checks checksums and commits each migration separately. Do not run this command with the test project's session URI when targeting production, and do not run `npm test` against production.
+   Enter the URI privately in your terminal; do not paste it into chat, Git, Vercel settings, or logs.    Review the migration output for versions `001` through `011` as applied or already applied. The runner checks checksums and commits each migration separately. Do not run this command with the test project's session URI when targeting production, and do not run `npm test` against production.
 3. **Deploy the reviewed commit to Vercel Production** from your account. Vercel runs `npm ci` and `npm run build`; check the build log for the local-font copy step. No production migration is run by Vercel.
-4. **Verify the hosted skeleton.** Visit `/`, each of `/signin/student`, `/signin/coordinator`, `/signin/admin`, `/signin/centre`, and `/signup`; verify the stylesheet/font requests load. Visit `/healthz`; expect HTTP 200 and JSON with `status: "ok"`, `database: "ok"`, and `migrationVersion: "009"`. A database error should return HTTP 500 and must be fixed before bootstrapping.
+4. **Verify the hosted app.** Visit `/`, each of `/signin/student`, `/signin/coordinator`, `/signin/admin`, `/signin/centre`, `/admin/outlets`, and `/admin/centres`; verify the stylesheet/font requests load. Visit `/healthz`; expect HTTP 200 and JSON with `status: "ok"`, `database: "ok"`, and `migrationVersion: "011"`. A database error should return HTTP 500 and must be fixed before bootstrapping.
 5. **Bootstrap the first administrator.** Open `PUBLIC_ORIGIN/setup?token=<SETUP_TOKEN>` privately. Use an administrator email and a password of at least 12 characters. The setup route is available only while no admin profile exists. The first admin is created directly by the server; no role is accepted from the browser.
 6. **Verify the setup lock.** Revisit the same setup URL after creation; it must return 404. The database profile, not a sign-in URL or Auth metadata, permanently closes bootstrap.
 7. **Verify admin access.** Sign in at `/signin/admin` with the first admin's email/password and confirm `/dashboard` renders the administrator workspace. After any later Vercel redeploy, sign in again (or reload an existing valid session) and confirm the dashboard still works. Auth users/profiles live in Supabase and session tokens are carried in cookies, not in a particular Function instance.
+
+## Hosted outlet walkthrough
+
+After the hosted health check and first-admin bootstrap:
+
+1. At `/admin/centres`, create and approve the real Donation Centre. At `/admin/users/new`, provision its centre user and a coordinator assigned to the outlet being tested. Share each generated password-setup link privately.
+2. At `/admin/outlets`, set the outlet's local IST schedule, add the real menu item with its normal price and verified food-use-by time, and confirm the coordinator assignment.
+3. Sign in as the coordinator. At `/coordinator/outlets`, post the saved item, whole initial quantity, and collect-by time. These are the three posting inputs; menu details are not re-entered.
+4. An authorized student/faculty member reserves whole portions at `/menu`. The receipt shows the one-use pickup code and price locked at reservation time. Payment is handled at the counter. Verify the code once at `/coordinator/pickups`.
+5. After reservation cutoff and active pickups are collected, cancelled, or expired, use `/coordinator/donations` to weigh eligible unreserved food and offer it to approved centres. The assigned centre can accept or decline; only one centre can accept each offer. Record actual handoff or disposal in kilograms.
+6. Review `/admin/activity`: posted, reserved, collected, offered, and unresolved portions remain separate from handed-over, discarded, and unresolved kilograms.
+
+Student/faculty signup remains closed while `AUTH_EMAIL_ENABLED=false`. The student reservation step requires the owner to first test the production confirmation and password-recovery email flow, then deliberately enable signup and use a legitimate verified `@bmsit.in` account. Do not create fake production users or listings.
 
 Do not share the setup URL or token. After successful bootstrap, rotate `SETUP_TOKEN` in Vercel Production and redeploy if desired; the database admin profile still keeps `/setup` closed.
 

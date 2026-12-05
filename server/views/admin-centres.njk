@@ -1,0 +1,40 @@
+{% extends "layout.njk" %}
+{% block content %}
+<header class="dashboard-head">
+  <p class="eyebrow">Administrator · approved partners</p>
+  <h1>Donation Centres</h1>
+  <p class="muted">Create a centre and approve it before provisioning a centre account.</p>
+</header>
+<section class="workflow-panel">
+  <h2>Add a centre</h2>
+  <form method="post" action="/admin/centres" class="form-grid">
+    <input type="hidden" name="_csrf" value="{{ csrfToken }}">
+    <label>Centre name<input name="name" maxlength="120" required></label>
+    <label class="checkbox-label"><input type="checkbox" name="approved"> Approve to receive offers</label>
+    <button class="button button-primary form-action" type="submit">Add Donation Centre</button>
+  </form>
+</section>
+{% if centres.length %}
+  <section class="workflow-panel">
+    <h2>Centre access</h2>
+    <div class="centre-list">
+      {% for centre in centres %}
+        <article class="centre-row">
+          <div>
+            <h3>{{ centre.name }}</h3>
+            <span class="status-badge">{{ "Approved" if centre.approved else "Not approved" }}</span>
+          </div>
+          <form method="post" action="/admin/centres/{{ centre.id }}/approval" class="inline-form">
+            <input type="hidden" name="_csrf" value="{{ csrfToken }}">
+            <input type="hidden" name="approved" value="{{ "false" if centre.approved else "true" }}">
+            <button class="button button-secondary" type="submit">{{ "Revoke approval" if centre.approved else "Approve centre" }}</button>
+          </form>
+        </article>
+      {% endfor %}
+    </div>
+    <p class="section-note">Use People &amp; access to provision centre users; approval alone does not grant account access.</p>
+  </section>
+{% else %}
+  <section class="empty-state"><h2>No centres yet</h2><p>Add and approve a centre before assigning its users.</p></section>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,42 @@
+{% extends "layout.njk" %}
+{% block content %}
+<header class="dashboard-head">
+  <p class="eyebrow">Approved Donation Centre · {{ centre.name }}</p>
+  <h1>Incoming offers</h1>
+  <p class="muted">Accept or decline each offer once. A single centre can accept an offer.</p>
+</header>
+{% if offers.length %}
+  <div class="donation-list">
+    {% for offer in offers %}
+      <article class="workflow-panel">
+        <div class="section-heading">
+          <div><p class="eyebrow">{{ offer.outlet_name }}</p><h2>{{ offer.item_name }}</h2></div>
+          <span class="status-badge">{{ offer.status }}</span>
+        </div>
+        <p class="muted">{{ offer.portions_offered }} portions · {{ offer.measuredText }} measured · {{ offer.remainingText }} remaining</p>
+        <p class="section-note">Verified food use-by {{ offer.foodUseByText }}</p>
+        {% if offer.status == "offered" and not offer.already_responded %}
+          <div class="response-actions">
+            <form method="post" action="/centre/donations/{{ offer.offer_id }}/respond">
+              <input type="hidden" name="_csrf" value="{{ csrfToken }}">
+              <input type="hidden" name="decision" value="accepted">
+              <button class="button button-primary" type="submit">Accept offer</button>
+            </form>
+            <form method="post" action="/centre/donations/{{ offer.offer_id }}/respond">
+              <input type="hidden" name="_csrf" value="{{ csrfToken }}">
+              <input type="hidden" name="decision" value="declined">
+              <button class="button button-secondary" type="submit">Decline</button>
+            </form>
+          </div>
+        {% elif offer.status == "offered" %}
+          <p class="notice notice-info">You have already {{ offer.response_decision }} this offer.</p>
+        {% else %}
+          <p class="notice notice-info">Accepted by your Centre. The outlet coordinator will record the handoff.</p>
+        {% endif %}
+      </article>
+    {% endfor %}
+  </div>
+{% else %}
+  <section class="empty-state"><h2>No open donation offers</h2><p>New offers from campus outlets will appear here.</p></section>
+{% endif %}
+{% endblock %}

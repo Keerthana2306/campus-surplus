@@ -27,7 +27,25 @@ import {
   updateOutletSchedule,
   verifyPickup
 } from "./lib/outlet-workflow.js";
-import { formatLocalDateTime, formatMoney, formatTime, parseRupees } from "./lib/presentation.js";
+import {
+  createDonationCentre,
+  createDonationOffer,
+  getAdminActivity,
+  getAdminCentres,
+  getCentreDonationData,
+  getCoordinatorDonationData,
+  recordDonationDisposition,
+  respondToDonation,
+  setDonationCentreApproval
+} from "./lib/donations.js";
+import {
+  formatKilograms,
+  formatLocalDateTime,
+  formatMoney,
+  formatTime,
+  parseKilograms,
+  parseRupees
+} from "./lib/presentation.js";
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const publicDirectory = path.join(directory, "..", "public");
@@ -156,9 +174,9 @@ app.post("/logout", async (req, res, next) => {
 app.get("/dashboard", requireAuth, (req, res) => {
   const routes = {
     student_faculty: { label: "Student / faculty", items: [{ id: "surplus", label: "Browse surplus", href: "/menu" }, { id: "reservations", label: "My reservations", href: "/reservations" }] },
-    coordinator: { label: "Coordinator", items: [{ id: "listings", label: "Manage listings", href: "/coordinator/outlets" }, { id: "pickup", label: "Verify pickups", href: "/coordinator/pickups" }] },
-    admin: { label: "Administrator", items: [{ id: "people", label: "People & access", href: "/admin/users/new" }, { id: "outlets", label: "Outlets", href: "/admin/outlets" }, { id: "centres", label: "Centres", href: "/admin/centres" }] },
-    centre: { label: "Centre partner", items: [{ id: "donations", label: "Incoming donations", href: "/centre/donations" }, { id: "history", label: "Collection history", href: "/centre/donations" }] }
+    coordinator: { label: "Coordinator", items: [{ id: "listings", label: "Manage listings", href: "/coordinator/outlets" }, { id: "pickup", label: "Verify pickups", href: "/coordinator/pickups" }, { id: "donations", label: "Donation and closeout", href: "/coordinator/donations" }] },
+    admin: { label: "Administrator", items: [{ id: "people", label: "People & access", href: "/admin/users/new" }, { id: "outlets", label: "Outlets", href: "/admin/outlets" }, { id: "centres", label: "Donation Centres", href: "/admin/centres" }, { id: "activity", label: "Activity", href: "/admin/activity" }] },
+    centre: { label: "Centre partner", items: [{ id: "donations", label: "Incoming donations", href: "/centre/donations" }] }
   };
   const dashboard = routes[req.profile.role];
   if (!dashboard) return res.status(403).render("errors/403.njk");
@@ -260,6 +278,60 @@ app.post("/admin/outlets/:outletId/coordinators", requireRole("admin"), async (r
     if (error instanceof WorkflowError) {
       return res.status(error.status).render("auth-result.njk", { title: "Could not update assignments", message: error.message });
     }
+    next(error);
+  }
+});
+
+app.get("/admin/centres", requireRole("admin"), async (_req, res, next) => {
+  try {
+    const centres = await getAdminCentres();
+    res.render("admin-centres.njk", { title: "Donation Centres", centres });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post("/admin/centres", requireRole("admin"), async (req, res, next) => {
+  const input = z.object({ name: z.string().trim().min(2).max(120), approved: z.enum(["on"]).optional() }).safeParse(req.body);
+  if (!input.success) return res.status(400).render("auth-result.njk", { title: "Check Donation Centre", message: "Enter a centre name." });
+  try {
+    await createDonationCentre(input.data.name, input.data.approved === "on");
+    res.redirect("/admin/centres");
+  } catch (error) {
+    if (error instanceof WorkflowError) {
+      return res.status(error.status).render("auth-result.njk", { title: "Could not add Donation Centre", message: error.message });
+    }
+    next(error);
+  }
+});
+
+app.post("/admin/centres/:centreId/approval", requireRole("admin"), async (req, res, next) => {
+  const input = z.object({ approved: z.enum(["true", "false"]) }).safeParse(req.body);
+  if (!input.success) return res.status(400).render("auth-result.njk", { title: "Check approval", message: "Choose an approval state." });
+  try {
+    await setDonationCentreApproval(req.params.centreId, input.data.approved === "true");
+    res.redirect("/admin/centres");
+  } catch (error) {
+    if (error instanceof WorkflowError) {
+      return res.status(error.status).render("auth-result.njk", { title: "Could not update approval", message: error.message });
+    }
+    next(error);
+  }
+});
+
+app.get("/admin/activity", requireRole("admin"), async (_req, res, next) => {
+  try {
+    const activity = await getAdminActivity();
+    res.render("admin-activity.njk", {
+      title: "Outlet activity",
+      activity: activity.map((row) => ({
+        ...row,
+        handedOverText: formatKilograms(Number(row.handed_over_grams)),
+        discardedText: formatKilograms(Number(row.discarded_grams)),
+        unresolvedWeightText: formatKilograms(Number(row.unresolved_grams))
+      }))
+    });
+  } catch (error) {
     next(error);
   }
 });
@@ -445,6 +517,116 @@ app.post("/coordinator/outlets/:outletId/pickups/verify", requireRole("coordinat
   } catch (error) {
     if (error instanceof WorkflowError) {
       return res.status(error.status).render("auth-result.njk", { title: "Pickup not verified", message: error.message });
+    }
+    next(error);
+  }
+});
+
+app.get("/coordinator/donations", requireRole("coordinator"), async (req, res, next) => {
+  try {
+    const listings = await getCoordinatorDonationData(req.profile.id);
+    res.render("coordinator-donations.njk", {
+      title: "Donation and closeout",
+      listings: listings.map((listing) => ({
+        ...listing,
+        measuredText: formatKilograms(listing.measured_grams || 0),
+        handedOverText: formatKilograms(listing.handed_over_grams),
+        discardedText: formatKilograms(listing.discarded_grams),
+        remainingText: formatKilograms(listing.remaining_grams),
+        remainingKilogramsInput: (listing.remaining_grams / 1000).toFixed(3),
+        foodUseByText: formatLocalDateTime(listing.food_use_by_at),
+        canHandover: listing.offer_status === "accepted" && listing.remaining_grams > 0,
+        canDiscard: listing.remaining_grams > 0 && (
+          listing.offer_status === "offered" ||
+          (listing.offer_status === "accepted" && new Date(listing.food_use_by_at) <= new Date(listing.instant))
+        )
+      }))
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post("/coordinator/outlets/:outletId/donations", requireRole("coordinator"), requireOutletAccess("outletId"), async (req, res, next) => {
+  const measuredGrams = parseKilograms(String(req.body.measuredKilograms || ""));
+  const input = z.object({ listingId: z.string().uuid() }).safeParse(req.body);
+  if (!input.success || measuredGrams === null) {
+    return res.status(400).render("auth-result.njk", { title: "Check donation weight", message: "Choose a listing and enter a positive measured weight in kilograms, to three decimal places." });
+  }
+  try {
+    await createDonationOffer({
+      coordinatorProfileId: req.profile.id,
+      outletId: req.params.outletId,
+      listingId: input.data.listingId,
+      measuredGrams
+    });
+    res.redirect("/coordinator/donations");
+  } catch (error) {
+    if (error instanceof WorkflowError) {
+      return res.status(error.status).render("auth-result.njk", { title: "Could not offer food", message: error.message });
+    }
+    next(error);
+  }
+});
+
+app.post("/coordinator/outlets/:outletId/donations/:offerId/disposition", requireRole("coordinator"), requireOutletAccess("outletId"), async (req, res, next) => {
+  const quantityGrams = parseKilograms(String(req.body.actualKilograms || ""));
+  const input = z.object({ outcome: z.enum(["handed_over", "discarded"]) }).safeParse(req.body);
+  if (!input.success || quantityGrams === null) {
+    return res.status(400).render("auth-result.njk", { title: "Check recorded weight", message: "Enter a positive actual weight in kilograms, to three decimal places." });
+  }
+  try {
+    await recordDonationDisposition({
+      coordinatorProfileId: req.profile.id,
+      outletId: req.params.outletId,
+      offerId: req.params.offerId,
+      outcome: input.data.outcome,
+      quantityGrams
+    });
+    res.redirect("/coordinator/donations");
+  } catch (error) {
+    if (error instanceof WorkflowError) {
+      return res.status(error.status).render("auth-result.njk", { title: "Could not record outcome", message: error.message });
+    }
+    next(error);
+  }
+});
+
+app.get("/centre/donations", requireRole("centre"), async (req, res, next) => {
+  try {
+    const data = await getCentreDonationData(req.profile.id);
+    res.render("centre-donations.njk", {
+      title: "Donation offers",
+      centre: data.centre,
+      offers: data.offers.map((offer) => ({
+        ...offer,
+        measuredText: formatKilograms(offer.measured_grams),
+        remainingText: formatKilograms(offer.remaining_grams),
+        remainingKilogramsInput: (offer.remaining_grams / 1000).toFixed(3),
+        foodUseByText: formatLocalDateTime(offer.food_use_by_at)
+      }))
+    });
+  } catch (error) {
+    if (error instanceof WorkflowError) {
+      return res.status(error.status).render("errors/403.njk");
+    }
+    next(error);
+  }
+});
+
+app.post("/centre/donations/:offerId/respond", requireRole("centre"), async (req, res, next) => {
+  const input = z.object({ decision: z.enum(["accepted", "declined"]) }).safeParse(req.body);
+  if (!input.success) return res.status(400).render("auth-result.njk", { title: "Check response", message: "Choose accept or decline." });
+  try {
+    await respondToDonation({
+      profileId: req.profile.id,
+      offerId: req.params.offerId,
+      decision: input.data.decision
+    });
+    res.redirect("/centre/donations");
+  } catch (error) {
+    if (error instanceof WorkflowError) {
+      return res.status(error.status).render("auth-result.njk", { title: "Could not respond to offer", message: error.message });
     }
     next(error);
   }

@@ -1,0 +1,44 @@
+{% extends "layout.njk" %}
+{% block content %}
+<header class="dashboard-head">
+  <p class="eyebrow">Administrator · closeout</p>
+  <h1>Outlet activity</h1>
+  <p class="muted">Totals are grouped by outlet and item. Portion counts and measured weights are separate and are not converted into each other.</p>
+</header>
+{% if activity.length %}
+  <div class="activity-table-wrap">
+    <table class="activity-table">
+      <thead>
+        <tr>
+          <th scope="col">Outlet / item</th>
+          <th scope="col">Posted (portions)</th>
+          <th scope="col">Reserved</th>
+          <th scope="col">Collected</th>
+          <th scope="col">Offered</th>
+          <th scope="col">Unresolved</th>
+          <th scope="col">Handed over (kg)</th>
+          <th scope="col">Discarded (kg)</th>
+          <th scope="col">Unresolved (kg)</th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for row in activity %}
+        <tr>
+          <th scope="row"><span class="activity-outlet">{{ row.outlet_name }}</span><span class="activity-item">{{ row.item_name }}</span></th>
+          <td>{{ row.posted_portions }}</td>
+          <td>{{ row.reserved_portions }}</td>
+          <td>{{ row.collected_portions }}</td>
+          <td>{{ row.offered_portions }}</td>
+          <td>{{ row.unresolved_portions }}</td>
+          <td>{{ row.handedOverText }}</td>
+          <td>{{ row.discardedText }}</td>
+          <td>{{ row.unresolvedWeightText }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% else %}
+  <section class="empty-state"><h2>No outlet activity yet</h2><p>Posting and closeout totals will appear after the first daily listing.</p></section>
+{% endif %}
+{% endblock %}
